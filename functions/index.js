@@ -6,6 +6,7 @@ const cors = require("cors")({origin: true});
 const nodemailer = require("nodemailer");
 const pdfParse = require("pdf-parse");
 const archiver = require("archiver");
+const CFB = require("cfb");
 const ExcelJS = require("exceljs");
 const JSZip = require("jszip");
 const XLSX = require("xlsx");
@@ -722,6 +723,433 @@ exports.updatePortalRecord = onRequest({region: OCR_FUNCTION_REGION, timeoutSeco
     }
   });
 });
+
+const HMRC_PROCESS_VBA_CODE = [
+  "Option Explicit",
+  "",
+  "Public Sub ProcessHMRCSheet()",
+  "  On Error GoTo ErrHandler",
+  "  Dim sep As String",
+  "  Dim folderPath As String",
+  "  Dim templatePath As String",
+  "  Dim baseName As String",
+  "  Dim dotPos As Long",
+  "  Dim outName As String",
+  "  Dim outPath As String",
+  "  Dim revWs As Worksheet",
+  "  Dim lastRow As Long",
+  "  Dim r As Long",
+  "  Dim chkVal As Variant",
+  "  Dim isChecked As Boolean",
+  "  Dim descVal As String",
+  "  Dim hmrcCat As String",
+  "  Dim amtRaw As Variant",
+  "  Dim amtVal As Double",
+  "  Dim dateRaw As Variant",
+  "  Dim dateStr As String",
+  "  Dim dParts() As String",
+  "  Dim exportedCount As Long",
+  "  Dim arrDesc() As String",
+  "  Dim arrCat() As String",
+  "  Dim arrAmt() As Double",
+  "  Dim arrDate() As Variant",
+  "  Dim destWb As Workbook",
+  "  Dim brkWs As Worksheet",
+  "  Dim destLastRow As Long",
+  "  Dim idx As Long",
+  "",
+  "  folderPath = ThisWorkbook.Path",
+  "  If folderPath = \"\" Then",
+  "    MsgBox \"Please extract (unzip) the downloaded folder first so that se.xlsx is in the same folder as this workbook.\", vbExclamation, \"Folder Not Extracted\"",
+  "    Exit Sub",
+  "  End If",
+  "",
+  "  If InStr(folderPath, \"/\") > 0 Then sep = \"/\" Else sep = \"\\\"",
+  "  templatePath = folderPath & sep & \"se.xlsx\"",
+  "  If Dir(templatePath) = \"\" Then",
+  "    MsgBox \"Could not find se.xlsx in:\" & vbCrLf & folderPath & vbCrLf & vbCrLf & \"Make sure you extracted all files from the ZIP into the same folder.\", vbExclamation, \"Template Not Found\"",
+  "    Exit Sub",
+  "  End If",
+  "",
+  "  baseName = ThisWorkbook.Name",
+  "  dotPos = InStrRev(baseName, \".\")",
+  "  If dotPos > 1 Then baseName = Left(baseName, dotPos - 1)",
+  "  outName = baseName & \"-hmrc-se.xlsx\"",
+  "  outPath = folderPath & sep & outName",
+  "",
+  "  Set revWs = ThisWorkbook.Worksheets(\"Review\")",
+  "  lastRow = revWs.Cells(revWs.Rows.Count, 1).End(xlUp).Row",
+  "  exportedCount = 0",
+  "",
+  "  If lastRow >= 2 Then",
+  "    ReDim arrDesc(1 To lastRow)",
+  "    ReDim arrCat(1 To lastRow)",
+  "    ReDim arrAmt(1 To lastRow)",
+  "    ReDim arrDate(1 To lastRow)",
+  "",
+  "    For r = 2 To lastRow",
+  "      If Trim(CStr(revWs.Cells(r, 1).Value)) <> \"\" Then",
+  "        chkVal = revWs.Cells(r, 3).Value",
+  "        isChecked = False",
+  "        If VarType(chkVal) = vbBoolean Then",
+  "          isChecked = chkVal",
+  "        ElseIf UCase(Trim(CStr(chkVal))) = \"TRUE\" Or Trim(CStr(chkVal)) = \"1\" Then",
+  "          isChecked = True",
+  "        End If",
+  "",
+  "        If isChecked Then",
+  "          descVal = Trim(CStr(revWs.Cells(r, 6).Value))",
+  "          If descVal = \"\" Then descVal = Trim(CStr(revWs.Cells(r, 7).Value))",
+  "          If descVal = \"\" Then descVal = \"Business item\"",
+  "",
+  "          If IsError(revWs.Cells(r, 8).Value) Then",
+  "            hmrcCat = \"Other business expenses\"",
+  "          Else",
+  "            hmrcCat = Trim(CStr(revWs.Cells(r, 8).Value))",
+  "            If hmrcCat = \"\" Then hmrcCat = \"Other business expenses\"",
+  "          End If",
+  "",
+  "          amtRaw = revWs.Cells(r, 4).Value",
+  "          If IsNumeric(amtRaw) Then amtVal = CDbl(amtRaw) Else amtVal = 0",
+  "",
+  "          exportedCount = exportedCount + 1",
+  "          arrDesc(exportedCount) = descVal",
+  "          arrCat(exportedCount) = hmrcCat",
+  "          arrAmt(exportedCount) = amtVal",
+  "",
+  "          dateRaw = revWs.Cells(r, 5).Value",
+  "          If IsDate(dateRaw) Then",
+  "            arrDate(exportedCount) = CDate(dateRaw)",
+  "          Else",
+  "            dateStr = Trim(CStr(dateRaw))",
+  "            If Len(dateStr) = 10 And Mid(dateStr, 5, 1) = \"-\" And Mid(dateStr, 8, 1) = \"-\" Then",
+  "              dParts = Split(dateStr, \"-\")",
+  "              arrDate(exportedCount) = DateSerial(CInt(dParts(0)), CInt(dParts(1)), CInt(dParts(2)))",
+  "            Else",
+  "              arrDate(exportedCount) = dateStr",
+  "            End If",
+  "          End If",
+  "        End If",
+  "      End If",
+  "    Next r",
+  "  End If",
+  "",
+  "  On Error Resume Next",
+  "  Application.Workbooks(outName).Close SaveChanges:=False",
+  "  On Error GoTo ErrHandler",
+  "",
+  "  FileCopy templatePath, outPath",
+  "  Set destWb = Application.Workbooks.Open(outPath)",
+  "  Set brkWs = destWb.Worksheets(\"Breakdown\")",
+  "",
+  "  destLastRow = brkWs.Cells(brkWs.Rows.Count, 1).End(xlUp).Row",
+  "  If destLastRow > 1 Then brkWs.Range(\"A2:E\" & destLastRow).ClearContents",
+  "",
+  "  For idx = 1 To exportedCount",
+  "    brkWs.Cells(idx + 1, 1).Value = arrDesc(idx)",
+  "    brkWs.Cells(idx + 1, 2).Value = arrCat(idx)",
+  "    brkWs.Cells(idx + 1, 3).Value = arrAmt(idx)",
+  "    If CStr(arrDate(idx)) <> \"\" Then brkWs.Cells(idx + 1, 5).Value = arrDate(idx)",
+  "  Next idx",
+  "",
+  "  On Error Resume Next",
+  "  destWb.Worksheets(\"Totals\").Activate",
+  "  Application.CalculateFull",
+  "  On Error GoTo ErrHandler",
+  "  destWb.Save",
+  "  destWb.Close True",
+  "",
+  "  MsgBox \"Exported \" & exportedCount & \" checked item(s) into:\" & vbCrLf & outPath, vbInformation, \"HMRC Export Complete\"",
+  "  Exit Sub",
+  "ErrHandler:",
+  "  MsgBox \"Error \" & Err.Number & \": \" & Err.Description, vbCritical, \"HMRC Export Error\"",
+  "End Sub",
+  "",
+].join("\r\n");
+
+function compressOVBA(buf) {
+  const chunks = [Buffer.from([0x01])];
+  for (let chunkStart = 0; chunkStart < buf.length; chunkStart += 4096) {
+    const slice = buf.subarray(chunkStart, Math.min(chunkStart + 4096, buf.length));
+    const tokens = [];
+    let p = 0;
+    while (p < slice.length) {
+      const flagPos = tokens.length;
+      tokens.push(0);
+      let flagByte = 0;
+      for (let bit = 0; bit < 8 && p < slice.length; bit++) {
+        let bestLen = 0;
+        let bestOffset = 0;
+        if (p > 0) {
+          const bitCount = Math.max(4, Math.ceil(Math.log2(p)));
+          const lengthBits = 16 - bitCount;
+          const lengthMask = (1 << lengthBits) - 1;
+          const maxLength = lengthMask + 3;
+          const maxOffset = 1 << bitCount;
+          const minCand = Math.max(0, p - maxOffset);
+          for (let cand = p - 1; cand >= minCand; cand--) {
+            let len = 0;
+            const limit = Math.min(maxLength, slice.length - p);
+            while (len < limit && slice[cand + len] === slice[p + len]) len++;
+            if (len >= 3 && len > bestLen) {
+              bestLen = len;
+              bestOffset = p - cand;
+              if (bestLen === limit) break;
+            }
+          }
+          if (bestLen >= 3) {
+            flagByte |= 1 << bit;
+            const token = ((bestOffset - 1) << lengthBits) | (bestLen - 3);
+            tokens.push(token & 0xff, (token >> 8) & 0xff);
+            p += bestLen;
+            continue;
+          }
+        }
+        tokens.push(slice[p++]);
+      }
+      tokens[flagPos] = flagByte;
+    }
+    const payload = Buffer.from(tokens);
+    const header = ((payload.length - 1) & 0x0fff) | 0xb000;
+    const hdrBuf = Buffer.alloc(2);
+    hdrBuf.writeUInt16LE(header, 0);
+    chunks.push(hdrBuf, payload);
+  }
+  return Buffer.concat(chunks);
+}
+
+function buildVbaDirStream(modules) {
+  function rec(id, data) {
+    const b = Buffer.alloc(6 + data.length);
+    b.writeUInt16LE(id, 0);
+    b.writeUInt32LE(data.length, 2);
+    data.copy(b, 6);
+    return b;
+  }
+  function u16(v) {
+    const b = Buffer.alloc(2);
+    b.writeUInt16LE(v, 0);
+    return b;
+  }
+  function u32(v) {
+    const b = Buffer.alloc(4);
+    b.writeUInt32LE(v, 0);
+    return b;
+  }
+
+  const parts = [
+    rec(0x0001, u32(1)),
+    rec(0x0002, u32(0x0409)),
+    rec(0x0014, u32(0x0409)),
+    rec(0x0003, u16(1252)),
+    rec(0x0004, Buffer.from("VBAProject", "latin1")),
+    rec(0x0005, Buffer.alloc(0)),
+    rec(0x0040, Buffer.alloc(0)),
+    rec(0x0006, Buffer.alloc(0)),
+    rec(0x003D, Buffer.alloc(0)),
+    rec(0x0007, u32(0)),
+    rec(0x0008, u32(0)),
+    Buffer.from([0x09, 0x00, 0x04, 0x00, 0x00, 0x00, 0xE0, 0x21, 0x67, 0x64, 0x05, 0x00]),
+    rec(0x000C, Buffer.alloc(0)),
+    rec(0x003C, Buffer.alloc(0)),
+    rec(0x000F, u16(modules.length)),
+    rec(0x0013, u16(0xFFFF)),
+  ];
+  for (const m of modules) {
+    const ansi = Buffer.from(m.name, "latin1");
+    const utf16 = Buffer.from(m.name, "utf16le");
+    parts.push(
+      rec(0x0019, ansi),
+      rec(0x0047, utf16),
+      rec(0x001A, ansi),
+      rec(0x0032, utf16),
+      rec(0x001C, Buffer.alloc(0)),
+      rec(0x0048, Buffer.alloc(0)),
+      rec(0x0031, u32(0)),
+      rec(0x001E, u32(0)),
+      rec(0x002C, u16(0xFFFF)),
+      rec(m.isDoc ? 0x0022 : 0x0021, Buffer.alloc(0)),
+      rec(0x002B, Buffer.alloc(0)),
+    );
+  }
+  parts.push(rec(0x0010, Buffer.alloc(0)));
+  return compressOVBA(Buffer.concat(parts));
+}
+
+function buildVbaProjectBin(vbaCode) {
+  function docHeader(name, clsGuid) {
+    return [
+      `Attribute VB_Name = "${name}"`,
+      `Attribute VB_Base = "0{${clsGuid}}"`,
+      "Attribute VB_GlobalNameSpace = False",
+      "Attribute VB_Creatable = False",
+      "Attribute VB_PredeclaredId = True",
+      "Attribute VB_Exposed = True",
+      "Attribute VB_TemplateDerived = False",
+      "Attribute VB_Customizable = True",
+      "",
+    ].join("\r\n");
+  }
+
+  const modules = [
+    {name: "ThisWorkbook", isDoc: true, code: docHeader("ThisWorkbook", "00020819-0000-0000-C000-000000000046")},
+    {name: "Sheet1", isDoc: true, code: docHeader("Sheet1", "00020820-0000-0000-C000-000000000046")},
+    {name: "Sheet2", isDoc: true, code: docHeader("Sheet2", "00020820-0000-0000-C000-000000000046")},
+    {name: "Sheet3", isDoc: true, code: docHeader("Sheet3", "00020820-0000-0000-C000-000000000046")},
+    {name: "Module1", isDoc: false, code: "Attribute VB_Name = \"Module1\"\r\n" + vbaCode.replace(/\r?\n/g, "\r\n")},
+  ];
+
+  const cfb = CFB.utils.cfb_new();
+  const projectText = [
+    "ID=\"{3B6D7FE8-D210-4D4A-9115-E13E7A732831}\"",
+    "Document=ThisWorkbook/&H00000000",
+    "Document=Sheet1/&H00000000",
+    "Document=Sheet2/&H00000000",
+    "Document=Sheet3/&H00000000",
+    "Module=Module1",
+    "Name=\"VBAProject\"",
+    "HelpContextID=\"0\"",
+    "VersionCompatible32=\"393222000\"",
+    "CMG=\"0705DFDBD3DFD3DFD3DFD3\"",
+    "DPB=\"0E0CD6E2D7E2D7E2\"",
+    "GC=\"1513CDFBCEFBCE04\"",
+    "",
+    "[Host Extender Info]",
+    "&H00000001={3832D640-CF90-11CF-8E43-00A0C911005A};VBE;&H00000000",
+    "",
+    "[Workspace]",
+    "ThisWorkbook=0, 0, 0, 0, C",
+    "Sheet1=0, 0, 0, 0, C",
+    "Sheet2=0, 0, 0, 0, C",
+    "Sheet3=0, 0, 0, 0, C",
+    "Module1=26, 26, 900, 600, ",
+    "",
+  ].join("\r\n");
+
+  const wmParts = [];
+  for (const m of modules) {
+    wmParts.push(Buffer.from(m.name + "\0", "latin1"));
+    wmParts.push(Buffer.from(m.name + "\0", "utf16le"));
+  }
+  wmParts.push(Buffer.from([0x00, 0x00]));
+
+  CFB.utils.cfb_add(cfb, "PROJECT", Buffer.from(projectText, "latin1"));
+  CFB.utils.cfb_add(cfb, "PROJECTwm", Buffer.concat(wmParts));
+  CFB.utils.cfb_add(cfb, "VBA/_VBA_PROJECT", Buffer.from([0xCC, 0x61, 0xFF, 0xFF, 0x00, 0x00, 0x00]));
+  CFB.utils.cfb_add(cfb, "VBA/dir", buildVbaDirStream(modules));
+  for (const m of modules) {
+    CFB.utils.cfb_add(cfb, `VBA/${m.name}`, compressOVBA(Buffer.from(m.code, "latin1")));
+  }
+  return Buffer.from(CFB.write(cfb, {type: "buffer"}));
+}
+
+async function convertXlsxBufferToMacroProcessXlsm(rawXlsxBuffer, vbaCode) {
+  const xlsmZip = await JSZip.loadAsync(rawXlsxBuffer);
+  xlsmZip.file("xl/vbaProject.bin", buildVbaProjectBin(vbaCode));
+
+  const contentTypesFile = xlsmZip.file("[Content_Types].xml");
+  if (contentTypesFile) {
+    let ctXml = await contentTypesFile.async("string");
+    ctXml = ctXml.replace(
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
+      "application/vnd.ms-excel.sheet.macroEnabled.main+xml",
+    );
+    if (!ctXml.includes("Extension=\"vml\"")) {
+      ctXml = ctXml.replace(
+        "</Types>",
+        "<Default Extension=\"vml\" ContentType=\"application/vnd.openxmlformats-officedocument.vmlDrawing\"/></Types>",
+      );
+    }
+    if (!ctXml.includes("PartName=\"/xl/vbaProject.bin\"")) {
+      ctXml = ctXml.replace(
+        "</Types>",
+        "<Override PartName=\"/xl/vbaProject.bin\" ContentType=\"application/vnd.ms-office.vbaProject\"/></Types>",
+      );
+    }
+    xlsmZip.file("[Content_Types].xml", ctXml);
+  }
+
+  const wbRelsFile = xlsmZip.file("xl/_rels/workbook.xml.rels");
+  if (wbRelsFile) {
+    let wbRels = await wbRelsFile.async("string");
+    if (!wbRels.includes("vbaProject.bin")) {
+      wbRels = wbRels.replace(
+        "</Relationships>",
+        "<Relationship Id=\"rIdVbaProject\" Type=\"http://schemas.microsoft.com/office/2006/relationships/vbaProject\" Target=\"vbaProject.bin\"/></Relationships>",
+      );
+      xlsmZip.file("xl/_rels/workbook.xml.rels", wbRels);
+    }
+  }
+
+  const wbXmlFile = xlsmZip.file("xl/workbook.xml");
+  if (wbXmlFile) {
+    let wbXml = await wbXmlFile.async("string");
+    if (wbXml.includes("<workbookPr") && !wbXml.includes("codeName=")) {
+      wbXml = wbXml.replace("<workbookPr", "<workbookPr codeName=\"ThisWorkbook\"");
+      xlsmZip.file("xl/workbook.xml", wbXml);
+    }
+  }
+
+  for (let i = 1; i <= 3; i += 1) {
+    const sFile = xlsmZip.file(`xl/worksheets/sheet${i}.xml`);
+    if (sFile) {
+      let sXml = await sFile.async("string");
+      if (!sXml.includes("codeName=")) {
+        if (sXml.includes("<sheetPr")) {
+          sXml = sXml.replace("<sheetPr", `<sheetPr codeName="Sheet${i}"`);
+        } else {
+          sXml = sXml.replace("<dimension", `<sheetPr codeName="Sheet${i}"/><dimension`);
+        }
+      }
+      if (i === 3 && !sXml.includes("legacyDrawing")) {
+        sXml = sXml.replace("</worksheet>", "<legacyDrawing r:id=\"rIdVml1\"/></worksheet>");
+      }
+      xlsmZip.file(`xl/worksheets/sheet${i}.xml`, sXml);
+    }
+  }
+
+  xlsmZip.file(
+    "xl/worksheets/_rels/sheet3.xml.rels",
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdVml1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing" Target="../drawings/vmlDrawing1.vml"/>
+</Relationships>`,
+  );
+
+  xlsmZip.file(
+    "xl/drawings/vmlDrawing1.vml",
+    `<xml xmlns:v="urn:schemas-microsoft-com:vml"
+ xmlns:o="urn:schemas-microsoft-com:office:office"
+ xmlns:x="urn:schemas-microsoft-com:office:excel">
+ <o:shapelayout v:ext="edit">
+  <o:idmap v:ext="edit" data="1"/>
+ </o:shapelayout>
+ <v:shapetype id="_x0000_t201" coordsize="21600,21600" o:spt="201" path="m,l,21600r21600,l21600,xe">
+  <v:stroke joinstyle="miter"/>
+  <v:path shadowok="f" o:extrusionok="f" strokeok="f" fillok="f" o:connecttype="rect"/>
+  <o:lock v:ext="edit" shapetype="t"/>
+ </v:shapetype>
+ <v:shape id="_x0000_s3073" type="#_x0000_t201" style="position:absolute;margin-left:8pt;margin-top:96pt;width:240pt;height:38pt;z-index:1;mso-wrap-style:tight"
+  o:button="t" fillcolor="buttonFace [67]" strokecolor="windowText [64]" o:insetmode="auto">
+  <v:fill color2="buttonFace [67]" o:detectmouseclick="t"/>
+  <o:lock v:ext="edit" rotation="t"/>
+  <v:textbox style="mso-direction-alt:auto" o:singleclick="f">
+   <div style="text-align:center"><font face="Calibri" size="240" color="#000000"><b>Generate HMRC Spreadsheet (se.xlsx)</b></font></div>
+  </v:textbox>
+  <x:ClientData ObjectType="Button">
+   <x:Anchor>0, 8, 6, 8, 2, 80, 9, 8</x:Anchor>
+   <x:PrintObject>False</x:PrintObject>
+   <x:AutoFill>False</x:AutoFill>
+   <x:FmlaMacro>[0]!ProcessHMRCSheet</x:FmlaMacro>
+   <x:TextHAlign>Center</x:TextHAlign>
+   <x:TextVAlign>Center</x:TextVAlign>
+  </x:ClientData>
+ </v:shape>
+</xml>`,
+  );
+
+  return xlsmZip.generateAsync({type: "nodebuffer", compression: "DEFLATE"});
+}
 
 exports.exportClientZip = onRequest(
   {
@@ -1581,6 +2009,15 @@ exports.exportClientZip = onRequest(
           }
         }
 
+        const processSheet = wb.addWorksheet("Process");
+        processSheet.getColumn(1).width = 86;
+        const titleRow = processSheet.getRow(1);
+        titleRow.getCell(1).value = "Export Checked Items to HMRC Template (se.xlsx)";
+        titleRow.getCell(1).font = {bold: true, size: 14};
+        processSheet.getRow(3).getCell(1).value = "1. Extract (unzip) the downloaded ZIP archive so that se.xlsx is in the same folder as this workbook.";
+        processSheet.getRow(4).getCell(1).value = "2. Review your items on the Review tab (tick/untick Checked and adjust App Category if needed).";
+        processSheet.getRow(5).getCell(1).value = "3. Click the button below to populate a copy of se.xlsx ready for HMRC upload.";
+
         const safeName = sanitizeFileSegment(String(payload.userName || targetUserId).toLowerCase(), "client");
         const fileSuffix = startDate && endDate ? `${startDate}-to-${endDate}` : "all-time";
         const baseName = `${safeName}-${fileSuffix}`;
@@ -1589,17 +2026,7 @@ exports.exportClientZip = onRequest(
         debugState.fileNames = {workbookFileName, zipFileName};
 
         const rawXlsxBuffer = await wb.xlsx.writeBuffer();
-        const xlsmZip = await JSZip.loadAsync(rawXlsxBuffer);
-        const contentTypesFile = xlsmZip.file("[Content_Types].xml");
-        if (contentTypesFile) {
-          let ctXml = await contentTypesFile.async("string");
-          ctXml = ctXml.replace(
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
-            "application/vnd.ms-excel.sheet.macroEnabled.main+xml",
-          );
-          xlsmZip.file("[Content_Types].xml", ctXml);
-        }
-        const workbookBuffer = await xlsmZip.generateAsync({type: "nodebuffer", compression: "DEFLATE"});
+        const workbookBuffer = await convertXlsxBufferToMacroProcessXlsm(rawXlsxBuffer, HMRC_PROCESS_VBA_CODE);
         debugState.workbookBytes = workbookBuffer.length;
 
         setStage("create-archive");
@@ -1622,6 +2049,10 @@ exports.exportClientZip = onRequest(
 
         const imageErrors = [];
         archive.append(workbookBuffer, {name: workbookFileName});
+        const seTemplatePath = path.join(__dirname, "se.xlsx");
+        if (fs.existsSync(seTemplatePath)) {
+          archive.append(fs.createReadStream(seTemplatePath), {name: "se.xlsx"});
+        }
 
         if (includeImages) {
           setStage("append-receipt-images");
