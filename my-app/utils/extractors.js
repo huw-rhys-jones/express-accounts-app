@@ -449,7 +449,11 @@ export function extractAmount(reconstructedText) {
 
     const candidateRaws = new Map();
     matches.forEach((match) => candidateRaws.set(match[1], match[1]));
+    const prevUpperLine = lineData[lineIndex - 1] || '';
+    const isMaskedOrCardLine = /[*#•]/.test(line)
+      || /\b(?:mastercard|visa|amex|maestro|debit|credit|card|pan|aid|tid|mid|auth)\b/i.test(prevUpperLine);
     bareFourDigitValues.forEach((token) => {
+      if (isMaskedOrCardLine) return;
       if (!/^\d{4}$/.test(token)) return;
       if (/^(19|20)\d{2}$/.test(token)) return;
       if (/[\/]/.test(line) || /\d{1,2}[\/.-]\d{1,2}/.test(line)) return;
@@ -1070,6 +1074,31 @@ export function extractVAT(text, amountInfo, categoryIdx, profile = undefined) {
           value: Number.isFinite(vatVal) ? capVat(parseFloat(vatVal.toFixed(2))) : null,
           rate: snapped,
         };
+      }
+    }
+  }
+
+  // 1b) POS VAT summary table: "VAT% / Net.Amt / VAT / Amount" (row-by-row or column-split)
+  const vatPctTableIdx = lines.findIndex(
+    (l, idx) => /\bvat\s*%/i.test(l) && lines.slice(idx, idx + 5).some(x => /\bnet(?:\.?\s*amt)?\b/i.test(x))
+  );
+  if (vatPctTableIdx >= 0 && amountInfo?.amount) {
+    const windowText = lines.slice(vatPctTableIdx, vatPctTableIdx + 12).join(" ");
+    const tableNums = (windowText.match(/\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2}/g) || [])
+      .map(s => parseFloat(s.replace(/,/g, "")))
+      .filter(Number.isFinite);
+    for (let i = 0; i < tableNums.length; i += 1) {
+      for (let j = 0; j < tableNums.length; j += 1) {
+        if (i === j) continue;
+        const netVal = tableNums[i];
+        const vatVal = tableNums[j];
+        if (vatVal <= 0 || vatVal >= netVal) continue;
+        if (Math.abs((netVal + vatVal) - amountInfo.amount) <= 0.02) {
+          const rate = inferRateFromAmounts(vatVal);
+          if (rate !== null) {
+            return { value: parseFloat(vatVal.toFixed(2)), rate };
+          }
+        }
       }
     }
   }

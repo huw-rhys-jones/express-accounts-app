@@ -395,6 +395,46 @@ describe('extractData reference selection', () => {
       taxWithheld: 330.61,
     });
   });
+
+  it('ignores masked card digits like **** **** **** 9789 on retail receipts', () => {
+    const rowByRow = [
+      'Sostrene Grene',
+      'Date: 08/11/26 16:05',
+      'Acrylic paint-Brown pcs 2.32 C',
+      'Total GBP 15.10',
+      'Card -15.10',
+      'MasterCard',
+      '**** **** **** 9789',
+      'VAT% Net.Amt VAT Amount',
+      'C 20 12.59 2.51 15.10',
+    ].join('\n');
+    const columnSplit = [
+      'Sostrene Grene',
+      'Date: 08/11/26 16:05',
+      'Total GBP',
+      'Card',
+      '15.10',
+      '-15.10',
+      'MasterCard',
+      '**** **** **** 9789',
+      'VAT%',
+      'Net.Amt',
+      'VAT',
+      'Amount',
+      'C',
+      '20',
+      '12.59',
+      '2.51',
+      '15.10',
+    ].join('\n');
+
+    for (const sample of [rowByRow, columnSplit]) {
+      const result = extractData(sample, { taxProfile: { vat: { isRegistered: true } } });
+      expect(result.money.value).toBe(15.1);
+      expect(result.date).toBe('2026-11-08');
+      expect(result.vat).toEqual({ value: 2.51, rate: 20 });
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------
