@@ -172,25 +172,41 @@ export default function AddReceiptSheet({
         mediaType: "photo",
         includeBase64: false,
         quality: 0.9,
+        presentationStyle: "fullScreen",
       });
+
+      if (result.errorCode) {
+        Alert.alert(
+          "Camera Unavailable",
+          result.errorCode === "permission"
+            ? "Camera access is disabled. Please enable Camera permissions in Settings."
+            : result.errorMessage || "Could not open the camera.",
+        );
+        return;
+      }
 
       if (!result.didCancel && result.assets?.length) {
         assets.push(...result.assets);
 
-        await new Promise((resolve) => {
+        const choice = await new Promise((resolve) => {
           photoModalResolveRef.current = resolve;
           setPhotoModalCount(assets.length);
           setPhotoModalLastUri(result.assets[result.assets.length - 1].uri);
           setPhotoModalVisible(true);
-        }).then(async (choice) => {
-          if (choice === "again") await shootLoop();
         });
+
+        if (choice === "again") {
+          await new Promise((resolve) => setTimeout(resolve, 150));
+          await shootLoop();
+        }
       }
     };
 
     try {
       await shootLoop();
     } finally {
+      setPhotoModalVisible(false);
+      photoModalResolveRef.current = null;
       setBusy(false);
     }
 
@@ -208,6 +224,16 @@ export default function AddReceiptSheet({
         selectionLimit: 0, // 0 = unlimited
         quality: 0.9,
       });
+
+      if (result.errorCode) {
+        Alert.alert(
+          "Photo Library Unavailable",
+          result.errorCode === "permission"
+            ? "Photo library access is disabled. Please enable Photos permissions in Settings."
+            : result.errorMessage || "Could not open your photo library.",
+        );
+        return;
+      }
 
       if (!result.didCancel && result.assets?.length) {
         navigateWithImages(result.assets);
@@ -249,13 +275,24 @@ export default function AddReceiptSheet({
 
   return (
     <>
-      {/* Main sheet — rendered in a Modal so it floats above nav bars */}
+      {/* Main sheet — rendered in a single Modal so iOS never deadlocks trying to stack multiple native Modals */}
       <Modal
         visible={renderSheet}
         transparent
         animationType="none"
         statusBarTranslucent
-        onRequestClose={dismiss}
+        onRequestClose={() => {
+          if (photoModalVisible) {
+            setPhotoModalVisible(false);
+            photoModalResolveRef.current?.("done");
+          } else if (mileagePremiumModalVisible) {
+            setMileagePremiumModalVisible(false);
+          } else if (mileageVehicleModalVisible) {
+            setMileageVehicleModalVisible(false);
+          } else {
+            dismiss();
+          }
+        }}
       >
         <View style={styles.fullScreenContainer} pointerEvents="box-none">
           {/* Backdrop */}
@@ -375,119 +412,101 @@ export default function AddReceiptSheet({
               </>
             )}
           </Animated.View>
-        </View>
-      </Modal>
-
-      {/* Photo-added modal — sibling, not nested, to avoid Android modal-stacking issues */}
-      <Modal
-        visible={photoModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => {
-          setPhotoModalVisible(false);
-          photoModalResolveRef.current?.("done");
-        }}
-      >
-        <View style={styles.photoModalOverlay}>
-          <View style={styles.photoModalCard}>
-            {photoModalLastUri ? (
-              <Image
-                source={{ uri: photoModalLastUri }}
-                style={styles.photoModalThumb}
-                resizeMode="cover"
-              />
-            ) : null}
-            <Text style={styles.photoModalCount}>
-              {photoModalCount} photo{photoModalCount === 1 ? "" : "s"} added
-            </Text>
-            <Text style={styles.photoModalQuestion}>
-              Would you like to add another receipt photo? It can be from the
-              same or another receipt.
-            </Text>
-            <View style={styles.photoModalButtons}>
-              <TouchableOpacity
-                style={[styles.photoModalBtn, styles.photoModalBtnSecondary]}
-                onPress={() => {
-                  setPhotoModalVisible(false);
-                  photoModalResolveRef.current?.("done");
-                }}
-              >
-                <Text style={styles.photoModalBtnTextSecondary}>Done</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.photoModalBtn, styles.photoModalBtnPrimary]}
-                onPress={() => {
-                  setPhotoModalVisible(false);
-                  photoModalResolveRef.current?.("again");
-                }}
-              >
-                <Text style={styles.photoModalBtnTextPrimary}>Add another</Text>
-              </TouchableOpacity>
+          {/* Photo-added confirmation overlay — rendered inside the same Modal to avoid iOS double-Modal deadlock */}
+          {photoModalVisible ? (
+            <View style={[StyleSheet.absoluteFillObject, styles.photoModalOverlay]}>
+              <View style={styles.photoModalCard}>
+                {photoModalLastUri ? (
+                  <Image
+                    source={{ uri: photoModalLastUri }}
+                    style={styles.photoModalThumb}
+                    resizeMode="cover"
+                  />
+                ) : null}
+                <Text style={styles.photoModalCount}>
+                  {photoModalCount} photo{photoModalCount === 1 ? "" : "s"} added
+                </Text>
+                <Text style={styles.photoModalQuestion}>
+                  Would you like to add another receipt photo? It can be from the
+                  same or another receipt.
+                </Text>
+                <View style={styles.photoModalButtons}>
+                  <TouchableOpacity
+                    style={[styles.photoModalBtn, styles.photoModalBtnSecondary]}
+                    onPress={() => {
+                      setPhotoModalVisible(false);
+                      photoModalResolveRef.current?.("done");
+                    }}
+                  >
+                    <Text style={styles.photoModalBtnTextSecondary}>Done</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.photoModalBtn, styles.photoModalBtnPrimary]}
+                    onPress={() => {
+                      setPhotoModalVisible(false);
+                      photoModalResolveRef.current?.("again");
+                    }}
+                  >
+                    <Text style={styles.photoModalBtnTextPrimary}>Add another</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
             </View>
-          </View>
-        </View>
-      </Modal>
+          ) : null}
 
-      {/* Mileage gating: account not verified */}
-      <Modal
-        visible={mileagePremiumModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setMileagePremiumModalVisible(false)}
-      >
-        <View style={styles.gatingModalOverlay}>
-          <View style={styles.gatingModalCard}>
-            <Text style={styles.gatingModalTitle}>Premium Feature</Text>
-            <Text style={styles.gatingModalText}>
-              This feature is available to premium users.
-            </Text>
-            <TouchableOpacity
-              style={[styles.gatingModalPrimaryBtn, styles.gatingModalBtnDisabled]}
-              disabled
-            >
-              <Text style={styles.gatingModalPrimaryBtnText}>Thinking of joining us?</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.gatingModalCloseBtn}
-              onPress={() => setMileagePremiumModalVisible(false)}
-            >
-              <Text style={styles.gatingModalCloseBtnText}>Close</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Mileage gating: verified but no registered vehicle */}
-      <Modal
-        visible={mileageVehicleModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setMileageVehicleModalVisible(false)}
-      >
-        <View style={styles.gatingModalOverlay}>
-          <View style={styles.gatingModalCard}>
-            <Text style={styles.gatingModalTitle}>Vehicle Required</Text>
-            <Text style={styles.gatingModalText}>
-              You need a registered vehicle to record mileage expenses.
-            </Text>
-            <View style={styles.gatingModalButtonRow}>
-              <TouchableOpacity
-                style={styles.gatingModalSecondaryBtn}
-                onPress={() => setMileageVehicleModalVisible(false)}
-              >
-                <Text style={styles.gatingModalSecondaryBtnText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.gatingModalPrimaryBtn}
-                onPress={() => {
-                  setMileageVehicleModalVisible(false);
-                  setRegisterVehicleOpen(true);
-                }}
-              >
-                <Text style={styles.gatingModalPrimaryBtnText}>Register Vehicle</Text>
-              </TouchableOpacity>
+          {/* Mileage gating: account not verified */}
+          {mileagePremiumModalVisible ? (
+            <View style={[StyleSheet.absoluteFillObject, styles.gatingModalOverlay]}>
+              <View style={styles.gatingModalCard}>
+                <Text style={styles.gatingModalTitle}>Premium Feature</Text>
+                <Text style={styles.gatingModalText}>
+                  This feature is available to premium users.
+                </Text>
+                <TouchableOpacity
+                  style={[styles.gatingModalPrimaryBtn, styles.gatingModalBtnDisabled]}
+                  disabled
+                >
+                  <Text style={styles.gatingModalPrimaryBtnText}>Thinking of joining us?</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.gatingModalCloseBtn}
+                  onPress={() => setMileagePremiumModalVisible(false)}
+                >
+                  <Text style={styles.gatingModalCloseBtnText}>Close</Text>
+                </TouchableOpacity>
+              </View>
             </View>
-          </View>
+          ) : null}
+
+          {/* Mileage gating: verified but no registered vehicle */}
+          {mileageVehicleModalVisible ? (
+            <View style={[StyleSheet.absoluteFillObject, styles.gatingModalOverlay]}>
+              <View style={styles.gatingModalCard}>
+                <Text style={styles.gatingModalTitle}>Vehicle Required</Text>
+                <Text style={styles.gatingModalText}>
+                  You need a registered vehicle to record mileage expenses.
+                </Text>
+                <View style={styles.gatingModalButtonRow}>
+                  <TouchableOpacity
+                    style={styles.gatingModalSecondaryBtn}
+                    onPress={() => setMileageVehicleModalVisible(false)}
+                  >
+                    <Text style={styles.gatingModalSecondaryBtnText}>Cancel</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.gatingModalPrimaryBtn}
+                    onPress={() => {
+                      setMileageVehicleModalVisible(false);
+                      onClose();
+                      setTimeout(() => setRegisterVehicleOpen(true), 300);
+                    }}
+                  >
+                    <Text style={styles.gatingModalPrimaryBtnText}>Register Vehicle</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </View>
+          ) : null}
         </View>
       </Modal>
 

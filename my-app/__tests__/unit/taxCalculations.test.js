@@ -1,6 +1,7 @@
 import {
   calculateCis,
   calculateTaxTotals,
+  isVatRegistered,
   shouldPromptForVatProfile,
 } from "../../utils/taxCalculations";
 
@@ -22,8 +23,10 @@ describe("tax calculations", () => {
       .toEqual({ labourAmount: 700, deductionAmount: 140, netPaid: 1060 });
   });
 
-  it("prompts only when VAT setup has not completed", () => {
-    expect(shouldPromptForVatProfile({})).toBe(true);
+  it("never prompts for VAT setup and defaults new profiles to not VAT registered", () => {
+    expect(shouldPromptForVatProfile({})).toBe(false);
     expect(shouldPromptForVatProfile({ taxProfile: { vat: { setupCompletedAt: "2026-01-01" } } })).toBe(false);
+    expect(isVatRegistered({})).toBe(false);
+    expect(isVatRegistered({ taxProfile: { vat: { isRegistered: true } } })).toBe(true);
   });
 });

@@ -22,8 +22,8 @@ export function isVatRegistered(profile) {
   return profile?.taxProfile?.vat?.isRegistered === true;
 }
 
-export function shouldPromptForVatProfile(profile) {
-  return !profile?.taxProfile?.vat?.setupCompletedAt;
+export function shouldPromptForVatProfile() {
+  return false;
 }
 
 export function calculateCis({ grossAmount, vatAmount, materialsAmount, deductionRate }) {

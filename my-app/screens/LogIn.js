@@ -550,9 +550,9 @@ const LoginScreen = ({ navigation }) => {
         </View>
       </View>
 
-      {/* 🔒 Full-screen loading overlay */}
-      <Modal visible={loading} transparent animationType="fade">
-        <View style={AuthStyles.loadingOverlay}>
+      {/* 🔒 Full-screen loading overlay (View instead of Modal to avoid iOS UIKit modal deadlock during Apple Sign-In / navigation reset) */}
+      {loading ? (
+        <View style={[StyleSheet.absoluteFillObject, AuthStyles.loadingOverlay, { zIndex: 999 }]}>
           <View style={AuthStyles.loadingCard}>
             <ActivityIndicator size="large" />
             <Text style={AuthStyles.loadingText}>
@@ -560,7 +560,7 @@ const LoginScreen = ({ navigation }) => {
             </Text>
           </View>
         </View>
-      </Modal>
+      ) : null}
 
       {/* 🔑 Forgot Password Modal */}
       <Modal
