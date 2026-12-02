@@ -118,9 +118,9 @@ const DATE_PATTERNS = [
   /\b(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})\b/g,
   // 2025-03-12 or 2025.03.12
   /\b(20\d{2})[\/.-](\d{1,2})[\/.-](\d{1,2})\b/g,
-  // 12 Mar 2025 / 12 March 2025
+  // 12 Mar 2025 / 12 March 2025 / 8 Apr 26
   new RegExp(
-    String.raw`\b(\d{1,2})(?:st|nd|rd|th)?\s+(${MONTH_ALT})\.?,?\s+(20\d{2})\b`,
+    String.raw`\b(\d{1,2})(?:st|nd|rd|th)?\s+(${MONTH_ALT})\.?,?\s+(20\d{2}|\d{2})\b`,
     'ig'
   ),
   // Mar 12, 2025 / March 12, 2025 / March 31st , 2025
@@ -151,15 +151,35 @@ function toISODate(y, mIdx1based, d) {
 function extractDate(text) {
   if (!text) return null;
 
-  // Keep line boundaries for contextual scoring
-  const lines = text.split('\n').map(normalizeWhitespace).filter(Boolean);
-
   // OCR cleanup for date matching:
   // - "1April 2025" -> "1 April 2025"
+  // - "8Apr26" -> "8 Apr 26"
   // - "31st" / "2nd" / "3rd" / "4th" -> "31" / "2" / "3" / "4"
   const textForDate = text
     .replace(new RegExp(`(\\d)(${MONTH_ALT})`, 'ig'), '$1 $2')
+    .replace(new RegExp(`(${MONTH_ALT})(\\d{2,4})\\b`, 'ig'), '$1 $2')
     .replace(/\b(\d{1,2})(st|nd|rd|th)\b/ig, '$1');
+
+  // Keep line boundaries for contextual scoring
+  const lines = textForDate.split('\n').map(normalizeWhitespace).filter(Boolean);
+
+  if (
+    /\b(?:cis\s+(?:subcontractors?\s+)?(?:payment\s+statement|tax\s+period)|construction\s+industry\s+scheme)\b/i.test(textForDate) &&
+    !/\bas\s+of\b/i.test(textForDate)
+  ) {
+    const cisPeriodEndMatch = textForDate.match(
+      new RegExp(String.raw`\b(?:cis\s+tax\s+period|for\s+the\s+period)\b[^\n]*?\bto\s+(\d{1,2})\s+(${MONTH_ALT})\.?,?\s+(20\d{2})\b`, 'i')
+    );
+    if (cisPeriodEndMatch) {
+      const d = parseInt(cisPeriodEndMatch[1], 10);
+      const moIdx = monthNameToIndex(cisPeriodEndMatch[2]);
+      const y = parseInt(cisPeriodEndMatch[3], 10);
+      if (moIdx !== null) {
+        const periodIso = toISODate(y, moIdx + 1, d);
+        if (periodIso) return periodIso;
+      }
+    }
+  }
 
   const candidates = [];
 
@@ -169,6 +189,7 @@ function extractDate(text) {
     let m;
     while ((m = pat.exec(textForDate)) !== null) {
       let iso = null;
+      let hasFourDigitYear = true;
 
       if (pat === DATE_PATTERNS[0]) {
         // dd/mm/yy -> 20yy
@@ -176,6 +197,7 @@ function extractDate(text) {
         const mo = parseInt(m[2], 10);
         const yy = parseInt(m[3], 10);
         const year = 2000 + yy;
+        hasFourDigitYear = false;
         iso = toISODate(year, mo, d);
       } else if (pat === DATE_PATTERNS[1]) {
         const d = parseInt(m[1], 10);
@@ -190,7 +212,9 @@ function extractDate(text) {
       } else if (pat === DATE_PATTERNS[3]) {
         const d = parseInt(m[1], 10);
         const moName = m[2];
-        const y = parseInt(m[3], 10);
+        const rawY = parseInt(m[3], 10);
+        hasFourDigitYear = m[3].length >= 4;
+        const y = rawY < 100 ? 2000 + rawY : rawY;
         const mo = (monthNameToIndex(moName) ?? 0) + 1;
         iso = toISODate(y, mo, d);
       } else if (pat === DATE_PATTERNS[4]) {
@@ -216,30 +240,34 @@ function extractDate(text) {
       const normalizedMatch = normalizeWhitespace(m[0]).toLowerCase();
       const lineIndex = lines.findIndex(ln => ln.toLowerCase().includes(normalizedMatch));
       const line = lineIndex >= 0 ? lines[lineIndex] : '';
+      const prevAndCurrent = [lines[lineIndex - 1] || '', line].filter(Boolean).join(' ');
       const contextText = [lines[lineIndex - 1] || '', line, lines[lineIndex + 1] || ''].filter(Boolean).join(' ');
       const today = new Date();
       const dt = new Date(iso);
       let score = 1;
-      const isInvoiceDateContext = /\b(?:invoice|date|issued|statement)\b/i.test(contextText) && !/\b(?:due|payment|deadline)\b/i.test(contextText);
-      const isDueDateContext = DUE_DATE_HINT_RE.test(contextText);
+      const isExplicitIssueDate = /\b(?:issue\s+date|invoice\s+date|date\s+of\s+invoice|statement\s+date|tax\s+date|issued)\b/i.test(prevAndCurrent) && !DUE_DATE_HINT_RE.test(prevAndCurrent);
+      const isInvoiceDateContext = /\b(?:invoice|date|issued|statement)\b/i.test(prevAndCurrent) && !/\b(?:due|payment|deadline)\b/i.test(prevAndCurrent);
+      const isDueDateContext = DUE_DATE_HINT_RE.test(prevAndCurrent);
       const isPeriodContext = /\b(?:week|period|end|commencing|from|to)\b/i.test(contextText);
-      const isTransactionLikeContext = /\b(?:units|rate|vat|net|gross|total|sheet|ref|period|contractor|ts|description)\b/i.test(contextText) && !isInvoiceDateContext;
+      const isTransactionLikeContext = /\b(?:units|rate|vat|net|gross|total|sheet|ref|period|contractor|ts|description)\b/i.test(line) && !isInvoiceDateContext;
+      if (isExplicitIssueDate) score += 4.0;
       if (isInvoiceDateContext) score += 3.2;
-      if (isDueDateContext) score -= 2.0;
+      if (isDueDateContext) score -= 2.5;
       if (isPeriodContext) score -= 1.5;
       if (isTransactionLikeContext) score -= 1.0;
+      if (hasFourDigitYear) score += 0.8;
       if (/\b(txn|transaction|issued|invoice|payment)\b/i.test(contextText)) score += 1.2;
       if (dt > today) score -= 1.0;
       // clamp years to sane range
       const year = dt.getFullYear();
       if (year < 2000 || year > 2100) score -= 1.5;
 
-      candidates.push({ iso, score });
+      candidates.push({ iso, score, lineIndex: lineIndex >= 0 ? lineIndex : Number.MAX_SAFE_INTEGER });
     }
   }
 
   if (!candidates.length) return null;
-  candidates.sort((a, b) => b.score - a.score);
+  candidates.sort((a, b) => (b.score - a.score) || (a.lineIndex - b.lineIndex));
   return candidates[0].iso;
 }
 
@@ -357,6 +385,44 @@ export function extractAmount(reconstructedText) {
     }
   }
 
+  // Remittance Advice with explicit tax/CIS deduction lines (e.g. "330.61-"):
+  // "Totals" prints the net payout after deductions; recover the pre-deduction gross invoice amount.
+  if (/\bremittance\s+advice\b/i.test(reconstructedText) && /\b(?:tax\s+deduction|cis)\b/i.test(reconstructedText)) {
+    const totalsIdx = lineData.findIndex(l => /^\s*TOTALS?\b/i.test(l));
+    if (totalsIdx > 0) {
+      const netPayout = labelledAmount(/^\s*TOTALS?\b/i, 2);
+      if (netPayout != null && netPayout > 0) {
+        const negativeAmounts = [];
+        const positiveAmounts = [];
+        for (let i = 0; i < totalsIdx; i += 1) {
+          const lineText = lines[i];
+          const negMatches = [...lineText.matchAll(/(?:^|[^A-Z0-9])(?:-\s*(?:[£₤$€¥]\s*)?(\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2})|(?:[£₤$€¥]\s*)?(\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2})\s*-)(?!\d)/g)];
+          if (negMatches.length) {
+            negMatches.forEach((m) => {
+              const v = parseAmount(m[1] || m[2]);
+              if (Number.isFinite(v) && v > 0) negativeAmounts.push(v);
+            });
+            continue;
+          }
+          const posMatches = [...lineText.matchAll(/(?:^|[^A-Z0-9])(?:[£₤$€¥]\s*)?(\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2})(?!\d|-)/g)];
+          posMatches.forEach((m) => {
+            const v = parseAmount(m[1]);
+            if (Number.isFinite(v) && v > netPayout) positiveAmounts.push(v);
+          });
+        }
+        const totalDeductions = negativeAmounts.reduce((sum, v) => sum + v, 0);
+        if (totalDeductions > 0) {
+          const matchedGross = positiveAmounts.find(
+            (v) => Math.abs((v - totalDeductions) - netPayout) <= 0.06
+          );
+          if (matchedGross != null) {
+            return { amount: matchedGross, display: `£${matchedGross.toFixed(2)}` };
+          }
+        }
+      }
+    }
+  }
+
   // Require a non-alphanumeric boundary before the amount to avoid matches like "9306U261.67"
   const FORGIVING_MONEY = /(?:^|[^A-Z0-9])((?:GBP|[£₤$€¥])?\s?(?:\d{1,3}(?:[\s,.]\d{3})+|\d{1,6})[.,]\s?\d{1,2})(?!\d)/gi;
 
@@ -426,9 +492,9 @@ export function extractAmount(reconstructedText) {
 
   if (!candidates.length) return null;
 
-  const totalLine = lineData.findIndex(
-    l => TOTAL_HINT_RE.test(l) && !/\bSUBTOTAL\b/.test(l)
-  );
+  const NON_DOC_TOTAL_RE = /\b(?:SUBTOTAL|LINE\s+TOTAL|ITEM\s+TOTAL|TOTAL\s+ITEMS?|TOTAL\s+POINTS?|TOTAL\s+SAVINGS?|TOTAL\s+QTY|TOTAL\s+UNITS?|VAT\s+TOTAL|TOTAL\s+VAT|TAX\s+TOTAL|TOTAL\s+TAX|NET\s+TOTAL|TOTAL\s+NET)\b/i;
+  const isDocTotalLine = (l) => TOTAL_HINT_RE.test(l) && !NON_DOC_TOTAL_RE.test(l);
+  const totalLine = lineData.findIndex(isDocTotalLine);
 
   const valueLines = new Map();
   candidates.forEach(c => {
@@ -458,12 +524,17 @@ export function extractAmount(reconstructedText) {
     }
   }
 
-  const nettIndex = lineData.findIndex(l => /^\s*NETT?\s*$/.test(l));
-  const taxIndex = lineData.findIndex((l, index) => index > nettIndex && /^\s*TAX\s*$/.test(l));
-  const grossIndex = lineData.findIndex((l, index) => index > taxIndex && /^\s*GROSS\s*$/.test(l));
-  if (nettIndex >= 0 && taxIndex > nettIndex && grossIndex > taxIndex && grossIndex - nettIndex <= 6) {
+  const NETT_LABEL_RE = /^\s*NETT?(?:\s+(?:AMOUNT|TOTAL|GBP))?\s*:?\s*$/;
+  const TAX_LABEL_RE = /^\s*(?:SALES\s+TAX|TAX|VAT)(?:\s+(?:AMOUNT|GBP))?\s*:?\s*$/;
+  const GROSS_LABEL_RE = /^\s*GROSS(?:\s+(?:AMOUNT|TOTAL|GBP|£))?\s*:?\s*$/;
+  for (let nettIndex = lineData.length - 1; nettIndex >= 0; nettIndex -= 1) {
+    if (!NETT_LABEL_RE.test(lineData[nettIndex])) continue;
+    const taxIndex = lineData.findIndex((l, index) => index > nettIndex && index <= nettIndex + 4 && TAX_LABEL_RE.test(l));
+    if (taxIndex < 0) continue;
+    const grossIndex = lineData.findIndex((l, index) => index > taxIndex && index <= taxIndex + 6 && GROSS_LABEL_RE.test(l));
+    if (grossIndex < 0) continue;
     const summaryValues = candidates
-      .filter(c => c.lineIndex > grossIndex && c.lineIndex <= grossIndex + 8)
+      .filter(c => c.lineIndex > nettIndex && c.lineIndex <= grossIndex + 8)
       .sort((a, b) => a.lineIndex - b.lineIndex)
       .map(c => Number(c.val.toFixed(2)));
     for (let i = 0; i < summaryValues.length; i += 1) {
@@ -516,9 +587,21 @@ export function extractAmount(reconstructedText) {
     const isExplicitDueLine = DUE_HINT_RE.test(line);
     const isExplicitDueNear = hasNear(candidate.lineIndex, DUE_HINT_RE, 1);
     const isExplicitDueAbove = hasAbove(candidate.lineIndex, DUE_HINT_RE, 2);
-    const isTotalOnLine = TOTAL_HINT_RE.test(line);
-    const isTotalNear = hasNear(candidate.lineIndex, TOTAL_HINT_RE, 1);
-    const isTotalAboveOnly = !isTotalOnLine && !isTotalNear && hasAbove(candidate.lineIndex, TOTAL_HINT_RE, 3);
+    const hasNearDocTotal = (idx, radius = 1) => {
+      for (let i = Math.max(0, idx - radius); i <= Math.min(lineData.length - 1, idx + radius); i += 1) {
+        if (isDocTotalLine(lineData[i])) return true;
+      }
+      return false;
+    };
+    const hasAboveDocTotal = (idx, radius = 3) => {
+      for (let i = Math.max(0, idx - radius); i < idx; i += 1) {
+        if (isDocTotalLine(lineData[i])) return true;
+      }
+      return false;
+    };
+    const isTotalOnLine = isDocTotalLine(line);
+    const isTotalNear = hasNearDocTotal(candidate.lineIndex, 1);
+    const isTotalAboveOnly = !isTotalOnLine && !isTotalNear && hasAboveDocTotal(candidate.lineIndex, 3);
     const isGrandTotalLine = /\bgrand\s+total\b/i.test(line) || hasNear(candidate.lineIndex, /\bgrand\s+total\b/i, 1);
     const isRatingContext = /\b(?:rating|rate\s+or\s+tip|tip)\b/i.test(line) || hasNear(candidate.lineIndex, /\b(?:rating|rate\s+or\s+tip|tip)\b/i, 1);
     const isTotalContext = isTotalOnLine || isTotalNear || isTotalAboveOnly || isExplicitDueLine || isExplicitDueNear || isExplicitDueAbove;
