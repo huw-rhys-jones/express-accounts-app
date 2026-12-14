@@ -57,8 +57,14 @@ import { Colors, ReceiptStyles } from "../utils/sharedStyles";
 import {
   getCurrentYearAprilSix,
   getCurrentFinancialQuarter,
+  getFinancialYearStartYear,
   startOfDayLocal,
 } from "../utils/financialPeriods";
+import {
+  buildDueDatesUpToToday,
+  formatRecurrenceSummary,
+  formatYmdLocal,
+} from "../utils/recurringExpenses";
 import { triggerHaptic } from "../utils/haptics";
 import {
   getReceiptFilterKey,
@@ -117,6 +123,12 @@ const ReceiptAdd = ({ navigation, route }) => {
   const [recurrenceFrequency, setRecurrenceFrequency] = useState(null);
   const [customEvery, setCustomEvery] = useState("1");
   const [customUnit, setCustomUnit] = useState("months");
+  const [recurrenceDurationType, setRecurrenceDurationType] = useState("ongoing");
+  const [recurrenceCount, setRecurrenceCount] = useState("12");
+  const [recurrenceEndDate, setRecurrenceEndDate] = useState(
+    () => new Date(getFinancialYearStartYear(new Date()) + 1, 3, 5),
+  );
+  const [showRecurrenceEndDatePicker, setShowRecurrenceEndDatePicker] = useState(false);
 
   const [isUploading, setIsUploading] = useState(false);
   const [isPickerBusy, setIsPickerBusy] = useState(false);
@@ -944,47 +956,52 @@ const ReceiptAdd = ({ navigation, route }) => {
   };
 
   const getRecurrenceConfig = () => {
-    if (!recurringEnabled || !recurrenceFrequency) return null;
-    if (recurrenceFrequency === "custom") {
-      const interval = Math.max(1, parseInt(customEvery, 10) || 1);
-      return { frequency: "custom", interval, unit: customUnit };
+    if (!recurrenceFrequency) return null;
+    const base =
+      recurrenceFrequency === "custom"
+        ? {
+            frequency: "custom",
+            interval: Math.max(1, parseInt(customEvery, 10) || 1),
+            unit: customUnit,
+          }
+        : {
+            daily: { frequency: "daily", interval: 1, unit: "days" },
+            weekly: { frequency: "weekly", interval: 1, unit: "weeks" },
+            monthly: { frequency: "monthly", interval: 1, unit: "months" },
+            annually: { frequency: "annually", interval: 1, unit: "years" },
+          }[recurrenceFrequency];
+
+    if (!base) return null;
+
+    if (recurrenceDurationType === "count") {
+      return {
+        ...base,
+        durationType: "count",
+        maxOccurrences: Math.max(1, parseInt(recurrenceCount, 10) || 1),
+        endDate: null,
+      };
     }
-    const map = {
-      daily: { frequency: "daily", interval: 1, unit: "days" },
-      weekly: { frequency: "weekly", interval: 1, unit: "weeks" },
-      monthly: { frequency: "monthly", interval: 1, unit: "months" },
-      annually: { frequency: "annually", interval: 1, unit: "years" },
+
+    if (recurrenceDurationType === "untilDate") {
+      return {
+        ...base,
+        durationType: "untilDate",
+        maxOccurrences: null,
+        endDate: formatYmdLocal(recurrenceEndDate),
+      };
+    }
+
+    return {
+      ...base,
+      durationType: "ongoing",
+      maxOccurrences: null,
+      endDate: null,
     };
-    return map[recurrenceFrequency] || null;
   };
 
-  const buildRecurringDates = (startDate, config) => {
-    if (!config) return [];
-    const interval = Math.max(1, Number(config.interval) || 1);
-    const unit = config.unit || "months";
-    const occurrences = [];
-    const current = new Date(startDate);
-
-    const limitByUnit = {
-      days: 30,
-      weeks: 26,
-      months: 12,
-      years: 5,
-    };
-    const max = limitByUnit[unit] || 12;
-
-    for (let i = 0; i < max; i += 1) {
-      if (unit === "days") current.setDate(current.getDate() + interval);
-      else if (unit === "weeks")
-        current.setDate(current.getDate() + interval * 7);
-      else if (unit === "months")
-        current.setMonth(current.getMonth() + interval);
-      else current.setFullYear(current.getFullYear() + interval);
-
-      occurrences.push(new Date(current));
-    }
-
-    return occurrences;
+  const getActiveRecurrenceConfig = () => {
+    if (!recurringEnabled) return null;
+    return getRecurrenceConfig();
   };
 
   const findDuplicateReceipt = async () => {
@@ -1197,7 +1214,7 @@ const ReceiptAdd = ({ navigation, route }) => {
         vatAmount: vatEnabled ? (vatAmount ? vatAmount : calculateVatFromRate()) : null,
         vatRate: vatEnabled ? vatRate : null,
         images,
-        recurrenceConfig: getRecurrenceConfig(),
+        recurrenceConfig: getActiveRecurrenceConfig(),
         ocrFrames,
       });
 
@@ -1232,6 +1249,9 @@ const ReceiptAdd = ({ navigation, route }) => {
     setRecurrenceFrequency(null);
     setCustomEvery("1");
     setCustomUnit("months");
+    setRecurrenceDurationType("ongoing");
+    setRecurrenceCount("12");
+    setRecurrenceEndDate(new Date(getFinancialYearStartYear(new Date()) + 1, 3, 5));
     if (clearBatch) {
       clearBatchState();
     }
@@ -1294,26 +1314,77 @@ const ReceiptAdd = ({ navigation, route }) => {
       basePayload.imageAnnotations = imageAnnotations;
     }
 
-    const baseDoc = await addDoc(collection(db, "receipts"), basePayload);
-    console.log("Receipt saved", {
-      id: baseDoc.id,
-      userId: user.uid,
-      date: basePayload.date,
-      category: basePayload.category,
-      imageCount: imageUrls.length,
-    });
-
-    if (recurrenceConfig) {
-      const recurringDates = buildRecurringDates(date, recurrenceConfig);
-      for (const nextDate of recurringDates) {
-        await addDoc(collection(db, "receipts"), {
-          ...basePayload,
-          date: nextDate.toISOString(),
-          recurringParentId: baseDoc.id,
-          createdAt: serverTimestamp(),
-        });
-      }
+    if (!recurrenceConfig) {
+      const baseDoc = await addDoc(collection(db, "receipts"), basePayload);
+      console.log("Receipt saved", {
+        id: baseDoc.id,
+        userId: user.uid,
+        date: basePayload.date,
+        category: basePayload.category,
+        imageCount: imageUrls.length,
+      });
+      return;
     }
+
+    const startYmd = formatYmdLocal(date);
+    const todayYmd = formatYmdLocal(new Date());
+    const { dueDates, nextDueDate, completed } = buildDueDatesUpToToday(
+      startYmd,
+      recurrenceConfig,
+      todayYmd,
+    );
+    const datesToWrite = dueDates.length ? dueDates : [startYmd];
+    const ruleRef = doc(collection(db, "recurringExpenses"));
+
+    for (let i = 0; i < datesToWrite.length; i += 1) {
+      const occurrenceYmd = datesToWrite[i];
+      const occurrenceIso = i === 0 ? date.toISOString() : `${occurrenceYmd}T12:00:00.000Z`;
+      const occurrencePayload = {
+        ...basePayload,
+        date: occurrenceIso,
+        images: i === 0 ? imageUrls : [],
+        isRecurring: true,
+        recurringRuleId: ruleRef.id,
+        recurringOccurrenceDate: occurrenceYmd,
+        recurrence: recurrenceConfig,
+        createdAt: serverTimestamp(),
+      };
+      if (i === 0 && imageAnnotations) {
+        occurrencePayload.imageAnnotations = imageAnnotations;
+      } else {
+        delete occurrencePayload.imageAnnotations;
+      }
+      await setDoc(doc(db, "receipts", `rec_${ruleRef.id}_${occurrenceYmd}`), occurrencePayload);
+    }
+
+    await setDoc(ruleRef, {
+      userId: user.uid,
+      amount: basePayload.amount,
+      category: basePayload.category,
+      label: basePayload.label,
+      vatAmount: basePayload.vatAmount,
+      vatRate: basePayload.vatRate,
+      frequency: recurrenceConfig.frequency,
+      interval: recurrenceConfig.interval,
+      unit: recurrenceConfig.unit,
+      durationType: recurrenceConfig.durationType || "ongoing",
+      maxOccurrences: recurrenceConfig.maxOccurrences || null,
+      endDate: recurrenceConfig.endDate || null,
+      anchorDay: date.getDate(),
+      startDate: startYmd,
+      nextDueDate,
+      generatedCount: datesToWrite.length,
+      active: !completed && Boolean(nextDueDate),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    console.log("Recurring expense rule + due occurrence(s) saved", {
+      ruleId: ruleRef.id,
+      userId: user.uid,
+      startYmd,
+      writtenCount: datesToWrite.length,
+      nextDueDate,
+    });
   };
 
   // ------- date & image picking -------
@@ -2136,7 +2207,16 @@ const ReceiptAdd = ({ navigation, route }) => {
 
             {!isMultiReceiptMode ? (
               <View style={localStyles.fieldGroup}>
-                <View style={ReceiptStyles.ocrRow}>
+                <TouchableOpacity
+                  activeOpacity={0.75}
+                  onPress={() => {
+                    if (!recurringEnabled && !recurrenceFrequency) {
+                      setRecurrenceFrequency("monthly");
+                    }
+                    setRecurrenceModalVisible(true);
+                  }}
+                  style={ReceiptStyles.ocrRow}
+                >
                   <Checkbox
                     status={recurringEnabled ? "checked" : "unchecked"}
                     onPress={() => {
@@ -2145,19 +2225,18 @@ const ReceiptAdd = ({ navigation, route }) => {
                         setRecurrenceFrequency(null);
                         return;
                       }
+                      if (!recurrenceFrequency) {
+                        setRecurrenceFrequency("monthly");
+                      }
                       setRecurrenceModalVisible(true);
                     }}
                     color={Colors.accent}
                   />
                   <Text style={ReceiptStyles.ocrLabel}>Recurring expense</Text>
-                  <Text style={ReceiptStyles.ocrValue}>
-                    {recurringEnabled
-                      ? recurrenceFrequency === "custom"
-                        ? `Every ${Math.max(1, parseInt(customEvery, 10) || 1)} ${customUnit}`
-                        : recurrenceFrequency
-                      : "Off"}
+                  <Text style={[ReceiptStyles.ocrValue, { flexShrink: 1, textAlign: "right" }]} numberOfLines={1}>
+                    {recurringEnabled ? formatRecurrenceSummary(getActiveRecurrenceConfig()) : "Off"}
                   </Text>
-                </View>
+                </TouchableOpacity>
               </View>
             ) : null}
 
@@ -2590,7 +2669,7 @@ const ReceiptAdd = ({ navigation, route }) => {
         </View>
       </Modal>
 
-      {/* OCR Preview + Accept Modal */}
+      {/* Recurring Expense Modal */}
       <Modal
         visible={recurrenceModalVisible}
         transparent
@@ -2598,72 +2677,108 @@ const ReceiptAdd = ({ navigation, route }) => {
         onRequestClose={() => setRecurrenceModalVisible(false)}
       >
         <View style={ReceiptStyles.modalOverlay}>
-          <View style={ReceiptStyles.modalContent}>
-            <Text style={ReceiptStyles.modalTitle}>Recurring expense</Text>
-            {[
-              { key: "daily", label: "Daily" },
-              { key: "weekly", label: "Weekly" },
-              { key: "monthly", label: "Monthly" },
-              { key: "annually", label: "Annually" },
-              { key: "custom", label: "Custom" },
-            ].map((item) => (
-              <TouchableOpacity
-                key={item.key}
-                style={localStyles.recurrenceOption}
-                onPress={() => setRecurrenceFrequency(item.key)}
-              >
-                <Text style={localStyles.recurrenceOptionText}>
-                  {item.label}
-                </Text>
-                <Text>{recurrenceFrequency === item.key ? "✓" : ""}</Text>
-              </TouchableOpacity>
-            ))}
-
-            {recurrenceFrequency === "custom" ? (
-              <View style={localStyles.customRecurrenceWrap}>
-                <Text style={localStyles.customRecurrenceTitle}>
-                  Repeat every
-                </Text>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={localStyles.everyChipRow}
+          <View style={[ReceiptStyles.modalContent, { maxHeight: "84%" }]}>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              <Text style={ReceiptStyles.modalTitle}>Recurring expense</Text>
+              {[
+                { key: "daily", label: "Daily" },
+                { key: "weekly", label: "Weekly" },
+                { key: "monthly", label: "Monthly" },
+                { key: "annually", label: "Annually" },
+                { key: "custom", label: "Custom" },
+              ].map((item) => (
+                <TouchableOpacity
+                  key={item.key}
+                  style={localStyles.recurrenceOption}
+                  onPress={() => setRecurrenceFrequency(item.key)}
                 >
-                  {Array.from({ length: 24 }, (_, i) => String(i + 1)).map(
-                    (value) => {
-                      const selected = customEvery === value;
+                  <Text style={localStyles.recurrenceOptionText}>
+                    {item.label}
+                  </Text>
+                  <Text>{recurrenceFrequency === item.key ? "✓" : ""}</Text>
+                </TouchableOpacity>
+              ))}
+
+              {recurrenceFrequency === "custom" ? (
+                <View style={localStyles.customRecurrenceWrap}>
+                  <Text style={localStyles.customRecurrenceTitle}>
+                    Repeat every
+                  </Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={localStyles.everyChipRow}
+                  >
+                    {Array.from({ length: 24 }, (_, i) => String(i + 1)).map(
+                      (value) => {
+                        const selected = customEvery === value;
+                        return (
+                          <TouchableOpacity
+                            key={value}
+                            onPress={() => setCustomEvery(value)}
+                            style={[
+                              localStyles.everyChip,
+                              selected ? localStyles.everyChipSelected : null,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                localStyles.everyChipText,
+                                selected
+                                  ? localStyles.everyChipTextSelected
+                                  : null,
+                              ]}
+                            >
+                              {value}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      },
+                    )}
+                  </ScrollView>
+
+                  <View style={localStyles.customUnitRow}>
+                    {["days", "weeks", "months", "years"].map((unit) => {
+                      const selected = customUnit === unit;
                       return (
                         <TouchableOpacity
-                          key={value}
-                          onPress={() => setCustomEvery(value)}
+                          key={unit}
+                          onPress={() => setCustomUnit(unit)}
                           style={[
-                            localStyles.everyChip,
-                            selected ? localStyles.everyChipSelected : null,
+                            localStyles.customUnitChip,
+                            selected ? localStyles.customUnitChipSelected : null,
                           ]}
                         >
                           <Text
                             style={[
-                              localStyles.everyChipText,
+                              localStyles.customUnitChipText,
                               selected
-                                ? localStyles.everyChipTextSelected
+                                ? localStyles.customUnitChipTextSelected
                                 : null,
                             ]}
                           >
-                            {value}
+                            {unit}
                           </Text>
                         </TouchableOpacity>
                       );
-                    },
-                  )}
-                </ScrollView>
+                    })}
+                  </View>
+                </View>
+              ) : null}
 
+              <View style={localStyles.customRecurrenceWrap}>
+                <Text style={localStyles.customRecurrenceTitle}>Duration</Text>
                 <View style={localStyles.customUnitRow}>
-                  {["days", "weeks", "months", "years"].map((unit) => {
-                    const selected = customUnit === unit;
+                  {[
+                    { key: "ongoing", label: "Ongoing" },
+                    { key: "count", label: "No. of payments" },
+                    { key: "untilDate", label: "Until date" },
+                  ].map((opt) => {
+                    const selected = recurrenceDurationType === opt.key;
                     return (
                       <TouchableOpacity
-                        key={unit}
-                        onPress={() => setCustomUnit(unit)}
+                        key={opt.key}
+                        onPress={() => setRecurrenceDurationType(opt.key)}
                         style={[
                           localStyles.customUnitChip,
                           selected ? localStyles.customUnitChipSelected : null,
@@ -2672,19 +2787,83 @@ const ReceiptAdd = ({ navigation, route }) => {
                         <Text
                           style={[
                             localStyles.customUnitChipText,
-                            selected
-                              ? localStyles.customUnitChipTextSelected
-                              : null,
+                            selected ? localStyles.customUnitChipTextSelected : null,
                           ]}
                         >
-                          {unit}
+                          {opt.label}
                         </Text>
                       </TouchableOpacity>
                     );
                   })}
                 </View>
+
+                {recurrenceDurationType === "count" ? (
+                  <View style={{ marginTop: 10 }}>
+                    <View style={[localStyles.customUnitRow, { marginTop: 0, alignItems: "center" }]}>
+                      {["3", "6", "12", "24"].map((preset) => {
+                        const selected = recurrenceCount === preset;
+                        return (
+                          <TouchableOpacity
+                            key={preset}
+                            onPress={() => setRecurrenceCount(preset)}
+                            style={[
+                              localStyles.customUnitChip,
+                              selected ? localStyles.customUnitChipSelected : null,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                localStyles.customUnitChipText,
+                                selected ? localStyles.customUnitChipTextSelected : null,
+                              ]}
+                            >
+                              {preset}x
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                      <TextInput
+                        value={recurrenceCount}
+                        onChangeText={(val) => setRecurrenceCount(val.replace(/[^0-9]/g, ""))}
+                        keyboardType="number-pad"
+                        placeholder="12"
+                        placeholderTextColor={Colors.textSecondary}
+                        style={localStyles.recurrenceCountInput}
+                      />
+                    </View>
+                  </View>
+                ) : null}
+
+                {recurrenceDurationType === "untilDate" ? (
+                  <View style={{ marginTop: 10, gap: 8 }}>
+                    <TouchableOpacity
+                      onPress={() => {
+                        setRecurrenceModalVisible(false);
+                        setTimeout(() => setShowRecurrenceEndDatePicker(true), 200);
+                      }}
+                      style={localStyles.recurrenceDateBtn}
+                    >
+                      <Text style={localStyles.recurrenceDateBtnText}>
+                        End Date: {recurrenceEndDate.toLocaleDateString("en-GB")}
+                      </Text>
+                      <Ionicons name="calendar-outline" size={18} color={Colors.accent} />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() =>
+                        setRecurrenceEndDate(
+                          new Date(getFinancialYearStartYear(selectedDate || new Date()) + 1, 3, 5),
+                        )
+                      }
+                      style={[localStyles.customUnitChip, { alignSelf: "flex-start" }]}
+                    >
+                      <Text style={localStyles.customUnitChipText}>
+                        End of Tax Year (5 Apr)
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
               </View>
-            ) : null}
+            </ScrollView>
 
             <View style={ReceiptStyles.modalButtons}>
               <RNButton
@@ -2705,6 +2884,22 @@ const ReceiptAdd = ({ navigation, route }) => {
           </View>
         </View>
       </Modal>
+
+      <DateTimePickerModal
+        isVisible={showRecurrenceEndDatePicker}
+        mode="date"
+        date={recurrenceEndDate}
+        minimumDate={selectedDate}
+        onConfirm={(pickedDate) => {
+          setShowRecurrenceEndDatePicker(false);
+          setRecurrenceEndDate(pickedDate);
+          setTimeout(() => setRecurrenceModalVisible(true), 200);
+        }}
+        onCancel={() => {
+          setShowRecurrenceEndDatePicker(false);
+          setTimeout(() => setRecurrenceModalVisible(true), 200);
+        }}
+      />
 
       {/* Full-screen Image Modal */}
       <Modal
@@ -3339,6 +3534,35 @@ const localStyles = StyleSheet.create({
     flexWrap: "wrap",
     marginTop: 10,
     gap: 8,
+  },
+  recurrenceCountInput: {
+    minWidth: 64,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 8,
+    backgroundColor: Colors.card,
+    color: Colors.textPrimary,
+    fontSize: 15,
+    fontWeight: "600",
+    textAlign: "center",
+  },
+  recurrenceDateBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 8,
+    backgroundColor: Colors.card,
+  },
+  recurrenceDateBtnText: {
+    color: Colors.textPrimary,
+    fontSize: 14,
+    fontWeight: "600",
   },
   customUnitChip: {
     paddingHorizontal: 12,

@@ -25,6 +25,7 @@ import MileageAdd from "./screens/MileageAdd";
 import MileageEdit from "./screens/MileageEdit";
 import SummaryScreen from "./screens/SummaryScreen";
 import ProfileScreen from "./screens/ProfileScreen";
+import RecurringExpensesScreen from "./screens/RecurringExpensesScreen";
 import * as WebBrowser from "expo-web-browser";
 import { MD3LightTheme, PaperProvider } from 'react-native-paper';
 import { useSafeAreaInsets, SafeAreaProvider } from 'react-native-safe-area-context';
@@ -582,6 +583,7 @@ export default function App() {
           <Stack.Screen name="MileageRecord" component={MileageAdd} />
           <Stack.Screen name="MileageDetails" component={MileageEdit} />
           <Stack.Screen name="Profile" component={ProfileScreen} />
+          <Stack.Screen name="RecurringExpenses" component={RecurringExpensesScreen} />
           <Stack.Screen name="Notifications" component={NotificationsScreen} />
         </Stack.Navigator>
       </NavigationContainer>

@@ -159,6 +159,43 @@ export async function setWhatsNewDismissed(dismissed = true) {
   }
 }
 
+const HIDE_RECURRING_EXPENSES_KEY = "@settings:hideRecurringExpenses";
+const COLLAPSE_RECURRING_EXPENSES_KEY = "@settings:collapseRecurringExpenses";
+
+export async function getHideRecurringExpenses() {
+  try {
+    const value = await AsyncStorage.getItem(HIDE_RECURRING_EXPENSES_KEY);
+    return value === "true";
+  } catch {
+    return false;
+  }
+}
+
+export async function setHideRecurringExpenses(hidden) {
+  try {
+    await AsyncStorage.setItem(HIDE_RECURRING_EXPENSES_KEY, hidden ? "true" : "false");
+  } catch {
+    // ignore
+  }
+}
+
+export async function getCollapseRecurringExpenses() {
+  try {
+    const value = await AsyncStorage.getItem(COLLAPSE_RECURRING_EXPENSES_KEY);
+    return value === "true";
+  } catch {
+    return false;
+  }
+}
+
+export async function setCollapseRecurringExpenses(collapsed) {
+  try {
+    await AsyncStorage.setItem(COLLAPSE_RECURRING_EXPENSES_KEY, collapsed ? "true" : "false");
+  } catch {
+    // ignore
+  }
+}
+
 // ── Vehicles ──────────────────────────────────────────────────────────────────
 // Vehicles belong to the USER, not the device: the source of truth is the
 // `vehicles` array on the Firestore document users/{uid}. AsyncStorage is kept

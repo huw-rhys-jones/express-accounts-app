@@ -52,6 +52,13 @@ import { triggerHaptic } from "../utils/haptics";
 import { getAnnotateImages, setAnnotateImages as saveAnnotateImages } from "../utils/appSettings";
 import { isVatRegistered } from "../utils/taxCalculations";
 import { useData } from "../contexts/DataContext";
+import DeleteRecurringModal from "../components/DeleteRecurringModal";
+import {
+  buildRecurringSeriesList,
+  formatRecurrenceSummary,
+  getRecurringGroupKey,
+  isReceiptRecurring,
+} from "../utils/recurringExpenses";
 
 const IMAGE_HEIGHT = Math.round(Dimensions.get("window").height * 0.45);
 const HERO_EXPANDED_HEIGHT = Math.round(Dimensions.get("window").height * 0.45);
@@ -73,7 +80,7 @@ const formatMoneyInput = (value) => {
 
 export default function ReceiptDetailsScreen({ route, navigation }) {
   const insets = useSafeAreaInsets();
-  const { userProfile } = useData();
+  const { receipts: allReceipts, recurringExpenses, userProfile } = useData();
   const vatEnabled = userProfile === undefined || userProfile === null ? true : isVatRegistered(userProfile);
   const vatAnnotationsEnabled = isVatRegistered(userProfile);
   const heroExpandedHeight = vatEnabled
@@ -143,6 +150,39 @@ export default function ReceiptDetailsScreen({ route, navigation }) {
   const [isPickerBusy, setIsPickerBusy] = useState(false);
   const [pickerBusyText, setPickerBusyText] = useState("Opening image options…");
   const [showOcrCheckboxTip, setShowOcrCheckboxTip] = useState(false);
+  const [deleteRecurringModalVisible, setDeleteRecurringModalVisible] = useState(false);
+
+  const liveCurrentReceipt = useMemo(
+    () => allReceipts.find((r) => r.id === currentReceipt?.id) || currentReceipt,
+    [allReceipts, currentReceipt],
+  );
+  const isRecurringEntry = isReceiptRecurring(liveCurrentReceipt);
+  const recurringGroupKey = getRecurringGroupKey(liveCurrentReceipt);
+  const recurringSeries = useMemo(() => {
+    if (!isRecurringEntry) return null;
+    const list = buildRecurringSeriesList(recurringExpenses, allReceipts);
+    return (
+      list.find((s) => s.key === recurringGroupKey) || {
+        key: recurringGroupKey || liveCurrentReceipt?.id || "legacy",
+        ruleId: liveCurrentReceipt?.recurringRuleId || null,
+        legacyParentId: liveCurrentReceipt?.recurringParentId || liveCurrentReceipt?.id || null,
+        hasRule: Boolean(liveCurrentReceipt?.recurringRuleId),
+        isLegacy: !liveCurrentReceipt?.recurringRuleId,
+        active: true,
+        amount: Number(liveCurrentReceipt?.amount) || 0,
+        category: liveCurrentReceipt?.category || "Sundry items",
+        label: liveCurrentReceipt?.label || "",
+        frequency: liveCurrentReceipt?.recurrence?.frequency || "monthly",
+        interval: Number(liveCurrentReceipt?.recurrence?.interval) || 1,
+        unit: liveCurrentReceipt?.recurrence?.unit || "months",
+        durationType: liveCurrentReceipt?.recurrence?.durationType || "ongoing",
+        maxOccurrences: liveCurrentReceipt?.recurrence?.maxOccurrences || null,
+        endDate: liveCurrentReceipt?.recurrence?.endDate || null,
+        nextDueDate: null,
+        entries: liveCurrentReceipt ? [liveCurrentReceipt] : [],
+      }
+    );
+  }, [allReceipts, isRecurringEntry, liveCurrentReceipt, recurringExpenses, recurringGroupKey]);
 
   const [toastVisible, setToastVisible] = useState(false);
   const [toastMessage, setToastMessage] = useState("");
@@ -675,6 +715,29 @@ export default function ReceiptDetailsScreen({ route, navigation }) {
     };
 
   const deleteReceipt = async () => {
+    if (isRecurringEntry && recurringSeries) {
+      Alert.alert(
+        "Delete Recurring Expense",
+        "This entry is part of a recurring expense. Would you like to delete only this entry, or end the recurring schedule?",
+        [
+          { text: "Cancel", style: "cancel" },
+          {
+            text: "This entry only",
+            style: "destructive",
+            onPress: async () => {
+              await deleteDoc(doc(db, "receipts", liveCurrentReceipt.id));
+              safeNavigateToExpenses();
+            },
+          },
+          {
+            text: "End / Delete recurring…",
+            onPress: () => setDeleteRecurringModalVisible(true),
+          },
+        ],
+      );
+      return;
+    }
+
     Alert.alert("Confirm", "Are you sure you want to delete this receipt?", [
       { text: "Cancel", style: "cancel" },
       {
@@ -1280,6 +1343,36 @@ export default function ReceiptDetailsScreen({ route, navigation }) {
               />
             </View>
 
+            {isRecurringEntry && recurringSeries ? (
+              <View style={localStyles.recurringBanner}>
+                <View style={localStyles.recurringBannerHeader}>
+                  <Ionicons name="repeat-outline" size={18} color={Colors.accent} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={localStyles.recurringBannerTitle}>
+                      Recurring Expense
+                    </Text>
+                    <Text style={localStyles.recurringBannerSub}>
+                      {formatRecurrenceSummary(recurringSeries)}
+                      {recurringSeries.isLegacy && !recurringSeries.hasRule
+                        ? " (schedule already ended)"
+                        : recurringSeries.active
+                          ? " · Active schedule"
+                          : " · Ended"}
+                    </Text>
+                  </View>
+                </View>
+                <TouchableOpacity
+                  style={localStyles.recurringBannerBtn}
+                  onPress={() => setDeleteRecurringModalVisible(true)}
+                >
+                  <Ionicons name="trash-outline" size={15} color="#b42318" />
+                  <Text style={localStyles.recurringBannerBtnText}>
+                    End / Delete Recurring Schedule…
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
+
           </View>
         </View>
       </KeyboardAwareScrollView>
@@ -1652,6 +1745,23 @@ export default function ReceiptDetailsScreen({ route, navigation }) {
           <Text style={localStyles.toastText}>{toastMessage}</Text>
         </Animated.View>
       ) : null}
+
+      <DeleteRecurringModal
+        visible={deleteRecurringModalVisible}
+        onClose={() => setDeleteRecurringModalVisible(false)}
+        series={recurringSeries}
+        allReceipts={allReceipts}
+        onCompleted={({ deletedEntries, deletedCount, deletedIds = [] }) => {
+          if (deletedIds.includes(liveCurrentReceipt?.id)) {
+            safeNavigateToExpenses();
+            return;
+          }
+          const msg = deletedEntries
+            ? `Recurring expense ended and ${deletedCount} ${deletedCount === 1 ? "entry" : "entries"} deleted.`
+            : "Recurring expense schedule ended. This entry was kept.";
+          Alert.alert("Updated", msg);
+        }}
+      />
     </SafeAreaView>
   );
 }
@@ -1973,5 +2083,45 @@ const localStyles = StyleSheet.create({
     color: "#fff",
     fontSize: 14,
     fontWeight: "600",
+  },
+  recurringBanner: {
+    marginTop: 14,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: "#fdf2f6",
+    borderWidth: 1,
+    borderColor: "#f3c6d7",
+    gap: 10,
+  },
+  recurringBannerHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  recurringBannerTitle: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#1C1C4E",
+  },
+  recurringBannerSub: {
+    fontSize: 12,
+    color: "#52606d",
+    marginTop: 2,
+  },
+  recurringBannerBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 9,
+    borderRadius: 8,
+    backgroundColor: "#fff",
+    borderWidth: 1,
+    borderColor: "#fecaca",
+  },
+  recurringBannerBtnText: {
+    color: "#b42318",
+    fontSize: 13,
+    fontWeight: "700",
   },
 });

@@ -55,6 +55,7 @@ export default function SharedTabMenu({ navigation, closeMenu, displayName = "Us
     userProfile,
     displayName: contextDisplayName,
     receipts,
+    recurringExpenses,
     incomeItems,
     bankStatements,
     financialYearScope,
@@ -496,8 +497,23 @@ export default function SharedTabMenu({ navigation, closeMenu, displayName = "Us
 
 
           <TouchableOpacity
-            onPress={() => setFinancialYearModalVisible(true)}
+            onPress={() => {
+              closeMenu();
+              navigation.navigate("RecurringExpenses");
+            }}
             style={styles.secondaryMenuButton}
+          >
+            <Text style={styles.secondaryMenuButtonText}>Recurring Expenses</Text>
+            <Text style={styles.periodValueText}>
+              {(recurringExpenses || []).filter((r) => r.active !== false).length > 0
+                ? `${(recurringExpenses || []).filter((r) => r.active !== false).length} active`
+                : "Manage schedules & display"}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => setFinancialYearModalVisible(true)}
+            style={[styles.secondaryMenuButton, { marginTop: 10 }]}
           >
             <Text style={styles.secondaryMenuButtonText}>Select Financial Year</Text>
             <Text style={styles.periodValueText}>{selectedFinancialYearLabel}</Text>

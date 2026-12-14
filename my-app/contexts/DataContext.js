@@ -2,13 +2,21 @@ import React, { createContext, useContext, useEffect, useRef, useState } from 'r
 import { collection, doc, getDoc, getDocs, onSnapshot, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth, db } from '../firebaseConfig';
-import { getFinancialYearScope, setFinancialYearScope as persistFinancialYearScope } from '../utils/appSettings';
+import {
+  getCollapseRecurringExpenses,
+  getFinancialYearScope,
+  getHideRecurringExpenses,
+  setCollapseRecurringExpenses as persistCollapseRecurringExpenses,
+  setFinancialYearScope as persistFinancialYearScope,
+  setHideRecurringExpenses as persistHideRecurringExpenses,
+} from '../utils/appSettings';
 import { getFinancialYearStartYear } from '../utils/financialPeriods';
 
 const DataContext = createContext(null);
 
 export function DataProvider({ children }) {
   const [receipts, setReceipts] = useState([]);
+  const [recurringExpenses, setRecurringExpenses] = useState([]);
   const [incomeItems, setIncomeItems] = useState([]);
   const [bankStatements, setBankStatements] = useState([]);
   const [userProfile, setUserProfile] = useState({});
@@ -17,6 +25,8 @@ export function DataProvider({ children }) {
   const [incomeLoading, setIncomeLoading] = useState(true);
   const [bankStatementsLoading, setBankStatementsLoading] = useState(true);
   const [financialYearScope, setFinancialYearScopeState] = useState(() => getFinancialYearStartYear(new Date()));
+  const [hideRecurringExpenses, setHideRecurringExpensesState] = useState(false);
+  const [collapseRecurringExpenses, setCollapseRecurringExpensesState] = useState(false);
 
   const loadedRef = useRef({ receipts: false, income: false, bankStatements: false });
   const activeUidRef = useRef(null);
@@ -50,15 +60,18 @@ export function DataProvider({ children }) {
 
   useEffect(() => {
     let unsubReceipts = null;
+    let unsubRecurring = null;
     let unsubIncome = null;
     let unsubBank = null;
     let bootstrapTimer = null;
 
     const clearListeners = () => {
       unsubReceipts?.();
+      unsubRecurring?.();
       unsubIncome?.();
       unsubBank?.();
       unsubReceipts = null;
+      unsubRecurring = null;
       unsubIncome = null;
       unsubBank = null;
       hasLiveListenersRef.current = false;
@@ -110,6 +123,7 @@ export function DataProvider({ children }) {
         listenerAttemptRef.current = 0;
         lastCountsRef.current = { receipts: -1, income: -1, bankStatements: -1 };
         setReceipts([]);
+        setRecurringExpenses([]);
         setIncomeItems([]);
         setBankStatements([]);
         setReceiptsLoading(false);
@@ -249,6 +263,16 @@ export function DataProvider({ children }) {
           }
         );
 
+        unsubRecurring = onSnapshot(
+          query(collection(db, 'recurringExpenses'), where('userId', '==', currentUser.uid)),
+          (snap) => {
+            setRecurringExpenses(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+          },
+          (err) => {
+            console.warn('Error listening to recurringExpenses', err);
+          }
+        );
+
         unsubIncome = onSnapshot(
           query(collection(db, 'income'), where('userId', '==', currentUser.uid)),
           (snap) => {
@@ -374,11 +398,29 @@ export function DataProvider({ children }) {
     getFinancialYearScope()
       .then((value) => setFinancialYearScopeState(value ?? getFinancialYearStartYear(new Date())))
       .catch(() => {});
+    getHideRecurringExpenses()
+      .then(setHideRecurringExpensesState)
+      .catch(() => {});
+    getCollapseRecurringExpenses()
+      .then(setCollapseRecurringExpensesState)
+      .catch(() => {});
   }, []);
 
   const setFinancialYearScope = async (value) => {
     setFinancialYearScopeState(value);
     await persistFinancialYearScope(value);
+  };
+
+  const setHideRecurringExpenses = async (value) => {
+    const next = Boolean(value);
+    setHideRecurringExpensesState(next);
+    await persistHideRecurringExpenses(next);
+  };
+
+  const setCollapseRecurringExpenses = async (value) => {
+    const next = Boolean(value);
+    setCollapseRecurringExpensesState(next);
+    await persistCollapseRecurringExpenses(next);
   };
 
   const displayName = auth.currentUser?.displayName || userProfile.name || 'User';
@@ -427,7 +469,7 @@ export function DataProvider({ children }) {
   };
 
   return (
-    <DataContext.Provider value={{ receipts, incomeItems, bankStatements, userProfile, displayName, financialYearScope, setFinancialYearScope, initialLoading, receiptsLoading, incomeLoading, bankStatementsLoading, refreshReceipts, refreshIncome }}>
+    <DataContext.Provider value={{ receipts, recurringExpenses, incomeItems, bankStatements, userProfile, displayName, financialYearScope, setFinancialYearScope, hideRecurringExpenses, setHideRecurringExpenses, collapseRecurringExpenses, setCollapseRecurringExpenses, initialLoading, receiptsLoading, incomeLoading, bankStatementsLoading, refreshReceipts, refreshIncome }}>
       {children}
     </DataContext.Provider>
   );

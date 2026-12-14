@@ -2,6 +2,7 @@
 const admin = require("firebase-admin");
 const functions = require("firebase-functions");
 const {onRequest} = require("firebase-functions/v2/https");
+const {onSchedule} = require("firebase-functions/v2/scheduler");
 const cors = require("cors")({origin: true});
 const nodemailer = require("nodemailer");
 const pdfParse = require("pdf-parse");
@@ -2726,6 +2727,7 @@ exports.portalDeleteClientAccount = onRequest({region: OCR_FUNCTION_REGION, time
         receiptsSnap,
         incomeSnap,
         bankStatementsSnap,
+        recurringExpensesSnap,
         challengesSnap,
         pushTokensSnap,
         claimedPreapprovedSnap,
@@ -2734,6 +2736,7 @@ exports.portalDeleteClientAccount = onRequest({region: OCR_FUNCTION_REGION, time
         db.collection("receipts").where("userId", "==", targetUserId).get(),
         db.collection("income").where("userId", "==", targetUserId).get(),
         db.collection("bankStatements").where("userId", "==", targetUserId).get(),
+        db.collection("recurringExpenses").where("userId", "==", targetUserId).get(),
         db.collection("twoFactorChallenges").where("userId", "==", targetUserId).get(),
         db.collection("users").doc(targetUserId).collection("pushTokens").get(),
         db.collection("preapprovedClients").where("claimedByUid", "==", targetUserId).get(),
@@ -2768,6 +2771,7 @@ exports.portalDeleteClientAccount = onRequest({region: OCR_FUNCTION_REGION, time
       receiptsSnap.forEach((docSnap) => refsToDelete.push(docSnap.ref));
       incomeSnap.forEach((docSnap) => refsToDelete.push(docSnap.ref));
       bankStatementsSnap.forEach((docSnap) => refsToDelete.push(docSnap.ref));
+      recurringExpensesSnap.forEach((docSnap) => refsToDelete.push(docSnap.ref));
       challengesSnap.forEach((docSnap) => refsToDelete.push(docSnap.ref));
       pushTokensSnap.forEach((docSnap) => refsToDelete.push(docSnap.ref));
       claimedPreapprovedSnap.forEach((docSnap) => refsToDelete.push(docSnap.ref));
@@ -2831,3 +2835,171 @@ exports.portalDeleteClientAccount = onRequest({region: OCR_FUNCTION_REGION, time
     }
   });
 });
+
+function formatUkYmd(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/London",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const byType = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  return `${byType.year}-${byType.month}-${byType.day}`;
+}
+
+function daysInUtcMonth(year, month1Based) {
+  return new Date(Date.UTC(year, month1Based, 0)).getUTCDate();
+}
+
+function advanceYmd(ymd, interval = 1, unit = "months", anchorDay = null) {
+  const match = String(ymd || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  let y = parseInt(match[1], 10);
+  let m = parseInt(match[2], 10);
+  let d = parseInt(match[3], 10);
+  const step = Math.max(1, parseInt(interval, 10) || 1);
+
+  if (unit === "days") {
+    const dt = new Date(Date.UTC(y, m - 1, d + step));
+    return dt.toISOString().slice(0, 10);
+  }
+  if (unit === "weeks") {
+    const dt = new Date(Date.UTC(y, m - 1, d + step * 7));
+    return dt.toISOString().slice(0, 10);
+  }
+  if (unit === "years") {
+    const targetYear = y + step;
+    const maxDay = daysInUtcMonth(targetYear, m);
+    const targetDay = Math.min(anchorDay || d, maxDay);
+    return `${String(targetYear).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(targetDay).padStart(2, "0")}`;
+  }
+
+  // months
+  const zeroMonth = (m - 1) + step;
+  const targetYear = y + Math.floor(zeroMonth / 12);
+  const targetMonth = (zeroMonth % 12) + 1;
+  const maxDay = daysInUtcMonth(targetYear, targetMonth);
+  const targetDay = Math.min(anchorDay || d, maxDay);
+  return `${String(targetYear).padStart(4, "0")}-${String(targetMonth).padStart(2, "0")}-${String(targetDay).padStart(2, "0")}`;
+}
+
+exports.processRecurringExpenses = onSchedule(
+  {
+    schedule: "0 7 * * *",
+    timeZone: "Europe/London",
+    region: OCR_FUNCTION_REGION,
+    timeoutSeconds: 300,
+  },
+  async () => {
+    const db = admin.firestore();
+    const todayYmd = formatUkYmd(new Date());
+    const snap = await db.collection("recurringExpenses").where("active", "==", true).get();
+
+    let processedRules = 0;
+    let createdReceipts = 0;
+
+    for (const docSnap of snap.docs) {
+      const rule = docSnap.data() || {};
+      const userId = String(rule.userId || "").trim();
+      if (!userId) continue;
+
+      let nextDueDate = String(rule.nextDueDate || "").trim();
+      let generatedCount = Number(rule.generatedCount) || 0;
+      let active = true;
+      const interval = Math.max(1, parseInt(rule.interval, 10) || 1);
+      const unit = rule.unit || "months";
+      const anchorDay = Number(rule.anchorDay) || null;
+      const durationType = rule.durationType || "ongoing";
+      const maxOccurrences = Number.isFinite(Number(rule.maxOccurrences)) && Number(rule.maxOccurrences) > 0
+        ? Math.floor(Number(rule.maxOccurrences))
+        : null;
+      const endDate = rule.endDate ? String(rule.endDate).trim() : null;
+
+      let ruleChanged = false;
+      let iterations = 0;
+
+      while (nextDueDate && nextDueDate <= todayYmd && iterations < 31) {
+        iterations += 1;
+
+        if (durationType === "count" && maxOccurrences !== null && generatedCount >= maxOccurrences) {
+          active = false;
+          ruleChanged = true;
+          break;
+        }
+        if (durationType === "untilDate" && endDate && nextDueDate > endDate) {
+          active = false;
+          ruleChanged = true;
+          break;
+        }
+
+        const receiptRef = db.collection("receipts").doc(`rec_${docSnap.id}_${nextDueDate}`);
+        const receiptPayload = {
+          amount: Number(rule.amount) || 0,
+          date: `${nextDueDate}T12:00:00.000Z`,
+          category: String(rule.category || "Sundry items"),
+          label: String(rule.label || "").trim(),
+          vatAmount: rule.vatAmount != null && Number.isFinite(Number(rule.vatAmount)) ? Number(rule.vatAmount) : null,
+          vatRate: rule.vatRate != null && Number.isFinite(Number(rule.vatRate)) ? Number(rule.vatRate) : null,
+          images: [],
+          isRecurring: true,
+          recurringRuleId: docSnap.id,
+          recurringOccurrenceDate: nextDueDate,
+          recurrence: {
+            frequency: rule.frequency || "monthly",
+            interval,
+            unit,
+            durationType,
+            maxOccurrences,
+            endDate,
+          },
+          userId,
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        };
+
+        try {
+          await receiptRef.create(receiptPayload);
+          createdReceipts += 1;
+        } catch (createErr) {
+          // Code 6 (ALREADY_EXISTS): receipt for this rule + date was already created
+          if (!(createErr && (createErr.code === 6 || /ALREADY_EXISTS/i.test(String(createErr.message || ""))))) {
+            throw createErr;
+          }
+        }
+
+        generatedCount += 1;
+        nextDueDate = advanceYmd(nextDueDate, interval, unit, anchorDay);
+        ruleChanged = true;
+      }
+
+      if (
+        (durationType === "count" && maxOccurrences !== null && generatedCount >= maxOccurrences) ||
+        (durationType === "untilDate" && endDate && (!nextDueDate || nextDueDate > endDate))
+      ) {
+        if (active) {
+          active = false;
+          nextDueDate = null;
+          ruleChanged = true;
+        }
+      }
+
+      if (ruleChanged) {
+        processedRules += 1;
+        await docSnap.ref.update({
+          nextDueDate: active ? nextDueDate : null,
+          generatedCount,
+          active,
+          lastGeneratedAt: admin.firestore.FieldValue.serverTimestamp(),
+          ...(active ? {} : {completedAt: admin.firestore.FieldValue.serverTimestamp()}),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      }
+    }
+
+    console.log("processRecurringExpenses complete", {
+      todayYmd,
+      activeRulesChecked: snap.size,
+      processedRules,
+      createdReceipts,
+    });
+  },
+);

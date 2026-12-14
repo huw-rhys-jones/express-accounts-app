@@ -63,6 +63,7 @@ import RegisterVehicleModal from "../components/RegisterVehicleModal";
 import YourVehiclesModal from "../components/YourVehiclesModal";
 import SharedTabMenu from "../components/SharedTabMenu";
 import { useData } from "../contexts/DataContext";
+import { isReceiptRecurring } from "../utils/recurringExpenses";
 
 // Inside your component
 const appVersion = appPackage?.version || Constants.expoConfig?.version || "unknown";
@@ -70,7 +71,17 @@ const internalBuildLabel = Constants.expoConfig?.extra?.internalBuildLabel || ""
 const versionLabel = internalBuildLabel ? `${appVersion} (${internalBuildLabel})` : appVersion;
 
 const ExpensesScreen = ({ navigation, route }) => {
-  const { receipts, incomeItems, bankStatements, financialYearScope, setFinancialYearScope, initialLoading: dataLoading } = useData();
+  const {
+    receipts,
+    incomeItems,
+    bankStatements,
+    financialYearScope,
+    setFinancialYearScope,
+    hideRecurringExpenses,
+    collapseRecurringExpenses,
+    initialLoading: dataLoading,
+  } = useData();
+  const [recurringFolderExpanded, setRecurringFolderExpanded] = useState(false);
   const [displayName, setDisplayName] = useState("User");
   const [verifiedName, setVerifiedName] = useState("");
   const [verificationStatus, setVerificationStatus] = useState("");
@@ -172,7 +183,7 @@ const ExpensesScreen = ({ navigation, route }) => {
         // Step B: Delete user-owned documents in Firestore
         const batch = writeBatch(db);
 
-        const [receiptSnapshot, incomeSnapshot, bankSnapshot] = await Promise.all([
+        const [receiptSnapshot, incomeSnapshot, bankSnapshot, recurringSnapshot] = await Promise.all([
           getDocs(
             query(collection(db, "receipts"), where("userId", "==", user.uid))
           ),
@@ -182,11 +193,15 @@ const ExpensesScreen = ({ navigation, route }) => {
           getDocs(
             query(collection(db, "bankStatements"), where("userId", "==", user.uid))
           ),
+          getDocs(
+            query(collection(db, "recurringExpenses"), where("userId", "==", user.uid))
+          ),
         ]);
 
         receiptSnapshot.forEach((docRef) => batch.delete(docRef.ref));
         incomeSnapshot.forEach((docRef) => batch.delete(docRef.ref));
         bankSnapshot.forEach((docRef) => batch.delete(docRef.ref));
+        recurringSnapshot.forEach((docRef) => batch.delete(docRef.ref));
         await batch.commit();
 
         // Step C: Delete the main User Profile document
@@ -368,6 +383,25 @@ const ExpensesScreen = ({ navigation, route }) => {
     });
     return data;
   }, [filteredReceipts, sortKey, sortDir]);
+
+  const regularReceipts = useMemo(
+    () => sortedReceipts.filter((item) => !isReceiptRecurring(item)),
+    [sortedReceipts],
+  );
+  const recurringReceipts = useMemo(
+    () => sortedReceipts.filter((item) => isReceiptRecurring(item)),
+    [sortedReceipts],
+  );
+  const recurringFolderTotal = useMemo(
+    () => recurringReceipts.reduce((sum, item) => sum + (Number(item.amount) || 0), 0),
+    [recurringReceipts],
+  );
+  const displayedReceipts = useMemo(() => {
+    if (hideRecurringExpenses || collapseRecurringExpenses) {
+      return regularReceipts;
+    }
+    return sortedReceipts;
+  }, [collapseRecurringExpenses, hideRecurringExpenses, regularReceipts, sortedReceipts]);
 
   const clearSelectionMode = useCallback(() => {
     setIsSelectionMode(false);
@@ -857,7 +891,11 @@ const ExpensesScreen = ({ navigation, route }) => {
                   numberOfLines={1}
                   ellipsizeMode="tail"
                 >
-                  {String(item.label)}
+                  {isReceiptRecurring(item) ? "🔁 " : ""}{String(item.label)}
+                </Text>
+              ) : isReceiptRecurring(item) ? (
+                <Text style={styles.receiptLabel} numberOfLines={1}>
+                  🔁 Recurring
                 </Text>
               ) : null}
               <Text
@@ -895,7 +933,70 @@ const ExpensesScreen = ({ navigation, route }) => {
       </View>
     );
 
-  const hasReceipts = !dataLoading && !loading && sortedReceipts.length > 0;
+  const hasReceipts =
+    !dataLoading &&
+    !loading &&
+    (displayedReceipts.length > 0 ||
+      ((hideRecurringExpenses || collapseRecurringExpenses) && recurringReceipts.length > 0));
+
+  const renderRecurringHeaderSection = () => {
+    if (dataLoading || loading || recurringReceipts.length === 0) return null;
+
+    if (hideRecurringExpenses) {
+      return (
+        <TouchableOpacity
+          style={styles.recurringHiddenBanner}
+          onPress={() => navigation.navigate("RecurringExpenses")}
+        >
+          <Text style={styles.recurringHiddenBannerText}>
+            🔁 {recurringReceipts.length} recurring {recurringReceipts.length === 1 ? "expense" : "expenses"} hidden
+          </Text>
+          <Text style={styles.recurringHiddenBannerLink}>Manage</Text>
+        </TouchableOpacity>
+      );
+    }
+
+    if (collapseRecurringExpenses) {
+      return (
+        <View style={styles.recurringFolderWrap}>
+          <TouchableOpacity
+            style={styles.recurringFolderHeader}
+            onPress={() => setRecurringFolderExpanded((prev) => !prev)}
+            activeOpacity={0.75}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1 }}>
+              <Text style={styles.recurringFolderChevron}>
+                {recurringFolderExpanded ? "▾" : "▸"}
+              </Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.recurringFolderTitle}>
+                  🔁 Recurring Expenses
+                </Text>
+                <Text style={styles.recurringFolderSub}>
+                  {recurringReceipts.length} {recurringReceipts.length === 1 ? "entry" : "entries"}
+                </Text>
+              </View>
+            </View>
+            <Text style={styles.recurringFolderTotal}>
+              {formatCurrency(recurringFolderTotal)}
+            </Text>
+          </TouchableOpacity>
+
+          {recurringFolderExpanded ? (
+            <View style={styles.recurringFolderBody}>
+              {recurringReceipts.map((item, idx) => (
+                <React.Fragment key={item.id}>
+                  {renderReceiptItem({ item, index: idx + 1 })}
+                </React.Fragment>
+              ))}
+            </View>
+          ) : null}
+        </View>
+      );
+    }
+
+    return null;
+  };
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: '#1C1C4E' }]}>
@@ -945,11 +1046,20 @@ const ExpensesScreen = ({ navigation, route }) => {
         ) : null}
 
         <FlatList
-          ListEmptyComponent={(!dataLoading && !loading) ? renderEmptyState : null}
-          data={(loading || dataLoading) ? [] : sortedReceipts}
+          ListEmptyComponent={
+            !dataLoading && !loading && !hasReceipts ? renderEmptyState : null
+          }
+          ListHeaderComponent={renderRecurringHeaderSection}
+          data={(loading || dataLoading) ? [] : displayedReceipts}
           keyExtractor={(item) => item.id}
           renderItem={renderReceiptItem}
-          extraData={{ isSelectionMode, selectedIds: Array.from(selectedIds).join("|") }}
+          extraData={{
+            isSelectionMode,
+            selectedIds: Array.from(selectedIds).join("|"),
+            hideRecurringExpenses,
+            collapseRecurringExpenses,
+            recurringFolderExpanded,
+          }}
           contentContainerStyle={[
             { paddingVertical: 10 },
             !hasReceipts ? { flexGrow: 1, justifyContent: "center" } : { paddingBottom: 110 },
@@ -1818,6 +1928,72 @@ const styles = StyleSheet.create({
     textAlign: "right",
     marginTop: 8,
     textDecorationLine: "underline",
+  },
+  recurringHiddenBanner: {
+    width: "98%",
+    alignSelf: "center",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: "#26265e",
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginBottom: 8,
+  },
+  recurringHiddenBannerText: {
+    color: "#d9d8e6",
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  recurringHiddenBannerLink: {
+    color: "#ff85b3",
+    fontSize: 13,
+    fontWeight: "700",
+    textDecorationLine: "underline",
+  },
+  recurringFolderWrap: {
+    width: "98%",
+    alignSelf: "center",
+    backgroundColor: "#24245a",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.14)",
+    marginBottom: 10,
+    overflow: "hidden",
+  },
+  recurringFolderHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  recurringFolderChevron: {
+    color: "#fff",
+    fontSize: 16,
+    fontWeight: "700",
+    width: 18,
+    textAlign: "center",
+  },
+  recurringFolderTitle: {
+    color: "#fff",
+    fontSize: 15,
+    fontWeight: "700",
+  },
+  recurringFolderSub: {
+    color: "#b8b7cc",
+    fontSize: 12,
+    marginTop: 2,
+  },
+  recurringFolderTotal: {
+    color: "#fff",
+    fontSize: 15,
+    fontWeight: "800",
+  },
+  recurringFolderBody: {
+    paddingHorizontal: 4,
+    paddingBottom: 6,
   },
 });
 

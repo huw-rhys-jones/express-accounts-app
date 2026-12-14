@@ -70,6 +70,15 @@ service cloud.firestore {
       allow update, delete: if (isOwner(resource.data.userId) && isVerifiedOrFederated()) || isAccountant();
     }
 
+    // Recurring expense rules: each user owns their own; accountants can read/update/delete.
+    match /recurringExpenses/{ruleId} {
+      allow read: if (isOwner(resource.data.userId) && isVerifiedOrFederated()) || isAccountant();
+      allow create: if request.auth != null &&
+                       request.resource.data.userId == request.auth.uid &&
+                       isVerifiedOrFederated();
+      allow update, delete: if (isOwner(resource.data.userId) && isVerifiedOrFederated()) || isAccountant();
+    }
+
     // User profiles: each user owns their own; accountants can read/update/delete for portal workflows.
     match /users/{userId} {
       allow read, write: if isOwner(userId);
