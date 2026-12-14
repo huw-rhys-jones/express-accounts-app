@@ -36,6 +36,18 @@ import MileageRouteMap from "../components/MileageRouteMap";
 const GOOGLE_MAPS_KEY =
   Constants.expoConfig?.extra?.GOOGLE_MAPS_API_KEY || "";
 
+function navigateBackToReceipts(navigation, params = {}) {
+  navigation.reset({
+    index: 0,
+    routes: [
+      {
+        name: "MainTabs",
+        state: { routes: [{ name: "Receipts", params }] },
+      },
+    ],
+  });
+}
+
 export default function MileageAdd({ navigation }) {
   const { userProfile } = useData();
   const isVerified = userProfile?.verificationStatus === "verified";
@@ -259,7 +271,7 @@ export default function MileageAdd({ navigation }) {
         },
         createdAt: serverTimestamp(),
       });
-      navigation.goBack();
+      navigateBackToReceipts(navigation, { refreshReceiptFilterAt: Date.now() });
     } catch (err) {
       console.error("Save mileage error", err);
       Alert.alert("Error", "Could not save mileage record.");

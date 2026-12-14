@@ -867,12 +867,12 @@
 
     <!-- SECTION 2 -->
     <div class="feature-section">
-      <h2 class="feature-title">2. Adding Receipts / Expenses (No Image, Single Image, Multiple Images, Multiple Receipts)</h2>
+      <h2 class="feature-title">2. Adding Receipts / Expenses — Non-Verified (Standard) User &amp; Local OCR (iOS &amp; Android)</h2>
       <div class="stories-box">
         <h4>User Stories</h4>
         <ul>
-          <li><strong>US-2.1 (Manual Receipt Without Image):</strong> As a user, I want to log an expense without a photo when I don't have a paper receipt.</li>
-          <li><strong>US-2.2 (Single Image Receipt):</strong> As a user, I want to snap or upload a single photo of a receipt, have the app crop and extract the amount, date, VAT, and category, and highlight those fields on the image.</li>
+          <li><strong>US-2.1 (Manual Receipt Without Image):</strong> As a Standard (non-verified) user, I want to log an expense without a photo when I don't have a paper receipt.</li>
+          <li><strong>US-2.2 (Single Image Receipt &amp; Local ML Kit OCR):</strong> As a Standard (non-verified) user, I want to snap or upload a single photo of a receipt, have the app crop and extract the amount, date, VAT, and category strictly on-device using ML Kit (without calling paid Cloud OCR), and highlight those fields on the image.</li>
           <li><strong>US-2.3 (Multiple Images of One Receipt):</strong> As a user with a long or double-sided receipt, I want to attach multiple photos to a single expense record.</li>
           <li><strong>US-2.4 (Multiple Distinct Receipts in One Batch):</strong> As a user with a stack of receipts, I want to select multiple photos of different receipts at once and step through reviewing and saving each one in a batch workflow.</li>
         </ul>
@@ -881,11 +881,11 @@
       <!-- Test 2A -->
       <div class="test-card" data-test-id="test-2a" data-dual-platform="true">
         <div class="test-card-header">
-          <h3 class="test-card-title">Test 2A: Add a Receipt WITHOUT an Image (iOS &amp; Android)</h3>
+          <h3 class="test-card-title">Test 2A: Add a Receipt WITHOUT an Image (Non-Verified User — iOS &amp; Android)</h3>
           <div class="test-status-group"></div>
         </div>
         <div class="test-card-body">
-          <div class="test-meta"><strong>Where:</strong> Mobile App on <strong>iOS &amp; Android</strong> — <strong>Expenses</strong> Tab (<code>AddReceiptSheet.js</code>, <code>ReceiptAdd.js</code>)</div>
+          <div class="test-meta"><strong>Where:</strong> Mobile App on <strong>iOS &amp; Android</strong> — <strong>Expenses</strong> Tab (<code>AddReceiptSheet.js</code>, <code>ReceiptAdd.js</code>) &bull; <strong>Prerequisite:</strong> Signed in as a Standard (Non-Verified) User</div>
           <ul class="steps-list">
             <li class="step-item"><input type="checkbox" /><span>On the <strong>Expenses</strong> tab, tap the <strong>+</strong> button (or <strong>Add Receipts</strong> button).</span></li>
             <li class="step-item"><input type="checkbox" /><span>Select <strong>Continue without image / Manual entry</strong>.</span></li>
@@ -905,23 +905,23 @@
       <!-- Test 2B -->
       <div class="test-card" data-test-id="test-2b" data-dual-platform="true">
         <div class="test-card-header">
-          <h3 class="test-card-title">Test 2B: Add a Receipt WITH a Single Image (Camera &amp; Gallery + Crop — iOS &amp; Android)</h3>
+          <h3 class="test-card-title">Test 2B: Add a Receipt WITH a Single Image (Camera &amp; Gallery + Local On-Device OCR — iOS &amp; Android)</h3>
           <div class="test-status-group"></div>
         </div>
         <div class="test-card-body">
-          <div class="test-meta"><strong>Where:</strong> Mobile App on <strong>iOS &amp; Android</strong> — <strong>Expenses</strong> Tab (<code>ReceiptAdd.js</code>, <code>ReceiptCropScreen.js</code>)</div>
+          <div class="test-meta"><strong>Where:</strong> Mobile App on <strong>iOS &amp; Android</strong> — <strong>Expenses</strong> Tab (<code>ReceiptAdd.js</code>, <code>ReceiptCropScreen.js</code>, <code>ocrHelpers.js</code>) &bull; <strong>Prerequisite:</strong> Signed in as a Standard (Non-Verified) User</div>
           <ul class="steps-list">
             <li class="step-item"><input type="checkbox" /><span>Tap <strong>+</strong> on the <strong>Expenses</strong> tab and choose <strong>Take Photo</strong> (or <strong>Choose from Library</strong> and pick 1 clear receipt photo).</span></li>
             <li class="step-item"><input type="checkbox" /><span>If taking a photo, when prompted <em>"Photo 1 added"</em>, tap <strong>Done / Continue</strong>.</span></li>
             <li class="step-item"><input type="checkbox" /><span>Verify the automatic perspective crop or adjust corners on the crop screen if prompted.</span></li>
-            <li class="step-item"><input type="checkbox" /><span>Wait for the OCR scan indicator to finish and inspect the auto-populated <strong>Amount</strong>, <strong>Date</strong>, <strong>VAT</strong>, and <strong>Category</strong>.</span></li>
+            <li class="step-item"><input type="checkbox" /><span>Confirm the processing overlay runs locally (<em>"Processing receipts locally…"</em> — does <strong>not</strong> invoke Cloud OCR) and inspect the auto-populated <strong>Amount</strong>, <strong>Date</strong>, <strong>VAT</strong>, and <strong>Category</strong>.</span></li>
             <li class="step-item"><input type="checkbox" /><span>Check the receipt image preview at the top for colored annotation boxes (<strong>Amount</strong> in green, <strong>Date</strong> in blue, <strong>VAT</strong> in red).</span></li>
             <li class="step-item"><input type="checkbox" /><span>Tap <strong>Save</strong>.</span></li>
           </ul>
           <div class="expected-box">
             <strong>Expected Result</strong>
             <ul>
-              <li>Amount, Date, and Category are auto-filled from the receipt text on both iOS and Android, bounding boxes highlight the detected values on the image, and saving uploads the image to Firebase Storage.</li>
+              <li>On-device ML Kit OCR processes the image without calling Cloud OCR on both iOS and Android, auto-fills Amount/Date/Category, draws bounding boxes on the image, and uploads the image to Firebase Storage on save.</li>
             </ul>
           </div>
           <div class="notes-area"><textarea placeholder="Tester notes / observations for Test 2B..."></textarea></div>
@@ -931,11 +931,11 @@
       <!-- Test 2C -->
       <div class="test-card" data-test-id="test-2c" data-dual-platform="true">
         <div class="test-card-header">
-          <h3 class="test-card-title">Test 2C: Add a Single Receipt WITH Multiple Images (Multi-Page Receipt — iOS &amp; Android)</h3>
+          <h3 class="test-card-title">Test 2C: Add a Single Receipt WITH Multiple Images (Multi-Page Receipt — Non-Verified — iOS &amp; Android)</h3>
           <div class="test-status-group"></div>
         </div>
         <div class="test-card-body">
-          <div class="test-meta"><strong>Where:</strong> Mobile App on <strong>iOS &amp; Android</strong> — <strong>Expenses</strong> Tab (<code>ReceiptAdd.js</code>, <code>ocrHelpers.js</code>)</div>
+          <div class="test-meta"><strong>Where:</strong> Mobile App on <strong>iOS &amp; Android</strong> — <strong>Expenses</strong> Tab (<code>ReceiptAdd.js</code>, <code>ocrHelpers.js</code>) &bull; <strong>Prerequisite:</strong> Signed in as a Standard (Non-Verified) User</div>
           <ul class="steps-list">
             <li class="step-item"><input type="checkbox" /><span>Start adding a receipt with 1 photo of the top half of a receipt (or take 2 photos of the same receipt).</span></li>
             <li class="step-item"><input type="checkbox" /><span>Inside the <strong>Add Receipt</strong> screen, tap the <strong>Add More Images (+)</strong> button on the image strip to attach a second photo to the current receipt.</span></li>
@@ -954,15 +954,15 @@
       <!-- Test 2D -->
       <div class="test-card" data-test-id="test-2d" data-dual-platform="true">
         <div class="test-card-header">
-          <h3 class="test-card-title">Test 2D: Add Multiple Distinct Receipts at Once (Batch Mode — iOS &amp; Android)</h3>
+          <h3 class="test-card-title">Test 2D: Add Multiple Distinct Receipts at Once (Batch Mode — Non-Verified — iOS &amp; Android)</h3>
           <div class="test-status-group"></div>
         </div>
         <div class="test-card-body">
-          <div class="test-meta"><strong>Where:</strong> Mobile App on <strong>iOS &amp; Android</strong> — <strong>Expenses</strong> Tab (<code>AddReceiptSheet.js</code>, <code>ReceiptAdd.js</code>)</div>
+          <div class="test-meta"><strong>Where:</strong> Mobile App on <strong>iOS &amp; Android</strong> — <strong>Expenses</strong> Tab (<code>AddReceiptSheet.js</code>, <code>ReceiptAdd.js</code>) &bull; <strong>Prerequisite:</strong> Signed in as a Standard (Non-Verified) User</div>
           <ul class="steps-list">
             <li class="step-item"><input type="checkbox" /><span>Tap <strong>+</strong> on the <strong>Expenses</strong> tab.</span></li>
             <li class="step-item"><input type="checkbox" /><span>Either choose <strong>Take Photo</strong> and tap <strong>Take Another Photo</strong> for 2–3 <em>different</em> receipts, OR choose <strong>Choose from Library</strong> and select 2–3 photos of different receipts.</span></li>
-            <li class="step-item"><input type="checkbox" /><span>Wait for batch detection to complete and verify the screen enters <strong>Multi-Receipt Mode</strong> (e.g., <code>Receipt 1 of 3</code>).</span></li>
+            <li class="step-item"><input type="checkbox" /><span>Wait for batch detection (using local ML Kit) to complete and verify the screen enters <strong>Multi-Receipt Mode</strong> (e.g., <code>Receipt 1 of 3</code>).</span></li>
             <li class="step-item"><input type="checkbox" /><span>Review/edit Receipt 1, advance to Receipt 2 (<code>Next</code>), optionally test skipping one, and complete the batch save.</span></li>
           </ul>
           <div class="expected-box">
@@ -978,12 +978,12 @@
 
     <!-- SECTION 3 -->
     <div class="feature-section">
-      <h2 class="feature-title">3. OCR Scanning: Verified Client vs. Non-Verified User (iOS &amp; Android)</h2>
+      <h2 class="feature-title">3. OCR Scanning — Verified Client (Cloud OCR, Local Override &amp; Offline Fallback — iOS &amp; Android)</h2>
       <div class="stories-box">
         <h4>User Stories</h4>
         <ul>
-          <li><strong>US-3.1 (Verified Client Cloud OCR):</strong> As a Verified Client on iOS or Android, my receipt scans should use Google Cloud OCR (<code>extractReceiptImages</code>) for maximum accuracy on crumpled or complex receipts, while falling back to on-device ML Kit if I lose signal.</li>
-          <li><strong>US-3.2 (Non-Verified Local OCR):</strong> As a Standard (non-verified) user on iOS or Android, my receipt scans should run locally on-device using ML Kit without invoking the paid Cloud OCR endpoint.</li>
+          <li><strong>US-3.1 (Verified Client Cloud OCR):</strong> As a Verified Client on iOS or Android, my receipt scans should automatically use Google Cloud OCR (<code>extractReceiptImages</code>) for maximum accuracy on crumpled or complex receipts, while falling back to on-device ML Kit if I lose signal.</li>
+          <li><strong>US-3.2 (Verified Client Manual Local OCR Override):</strong> As a Verified Client on iOS or Android, if Cloud OCR is taking too long or I prefer faster processing, I want to tap <strong>Process locally</strong> on the scanning overlay to switch immediately to on-device ML Kit OCR.</li>
         </ul>
       </div>
 
@@ -994,10 +994,11 @@
           <div class="test-status-group"></div>
         </div>
         <div class="test-card-body">
-          <div class="test-meta"><strong>Where:</strong> Mobile App on <strong>iOS &amp; Android</strong> (<code>ocrHelpers.js</code>, <code>cloudReceiptOcr.js</code>) &bull; <strong>Prerequisite:</strong> Signed in as a Verified Client</div>
+          <div class="test-meta"><strong>Where:</strong> Mobile App on <strong>iOS &amp; Android</strong> (<code>ReceiptAdd.js</code>, <code>ocrHelpers.js</code>, <code>cloudReceiptOcr.js</code>) &bull; <strong>Prerequisite:</strong> Signed in as a Verified Client</div>
           <ul class="steps-list">
-            <li class="step-item"><input type="checkbox" /><span>Add a receipt with a photo of a complex or detailed receipt/invoice while online.</span></li>
-            <li class="step-item"><input type="checkbox" /><span>Verify total amount, date, merchant/category, and VAT are extracted accurately and annotation frames are drawn.</span></li>
+            <li class="step-item"><input type="checkbox" /><span>While online, tap <strong>+</strong> on <strong>Expenses</strong> and scan/upload a photo of a complex or detailed receipt/invoice.</span></li>
+            <li class="step-item"><input type="checkbox" /><span>Verify the processing overlay displays <em>"Processing receipts in the cloud…"</em> (with an active <strong>Process locally</strong> button available).</span></li>
+            <li class="step-item"><input type="checkbox" /><span>Wait for Cloud OCR to finish and verify total amount, date, merchant/category, and VAT are extracted accurately with colored annotation frames drawn.</span></li>
             <li class="step-item"><input type="checkbox" /><span><em>Offline Fallback Check:</em> Turn on Airplane Mode, scan another receipt photo, and verify it falls back cleanly to on-device ML Kit without crashing.</span></li>
           </ul>
           <div class="expected-box">
@@ -1013,19 +1014,21 @@
       <!-- Test 3B -->
       <div class="test-card" data-test-id="test-3b" data-dual-platform="true">
         <div class="test-card-header">
-          <h3 class="test-card-title">Test 3B: Scan a Receipt as a Non-Verified User (On-Device ML Kit Only — iOS &amp; Android)</h3>
+          <h3 class="test-card-title">Test 3B: Verified Client Chooses Non-Cloud OCR ("Process locally" Override — iOS &amp; Android)</h3>
           <div class="test-status-group"></div>
         </div>
         <div class="test-card-body">
-          <div class="test-meta"><strong>Where:</strong> Mobile App on <strong>iOS &amp; Android</strong> (<code>ocrHelpers.js</code>) &bull; <strong>Prerequisite:</strong> Signed in as a Standard (Non-Verified) User</div>
+          <div class="test-meta"><strong>Where:</strong> Mobile App on <strong>iOS &amp; Android</strong> (<code>ReceiptAdd.js</code>, <code>ocrHelpers.js</code>) &bull; <strong>Prerequisite:</strong> Signed in as a Verified Client (online)</div>
           <ul class="steps-list">
-            <li class="step-item"><input type="checkbox" /><span>Tap <strong>+</strong> on <strong>Expenses</strong> and scan/upload a receipt image.</span></li>
-            <li class="step-item"><input type="checkbox" /><span>Verify the form populates using on-device recognition and saves normally.</span></li>
+            <li class="step-item"><input type="checkbox" /><span>Tap <strong>+</strong> on <strong>Expenses</strong> and take or select 1–2 receipt photos to trigger scanning.</span></li>
+            <li class="step-item"><input type="checkbox" /><span>While the overlay displays <em>"Processing receipts in the cloud…"</em>, tap the <strong>Process locally</strong> button.</span></li>
+            <li class="step-item"><input type="checkbox" /><span>Observe the overlay text switch immediately to <em>"Processing receipts locally…"</em> and the <strong>Process locally</strong> button become disabled.</span></li>
+            <li class="step-item"><input type="checkbox" /><span>Verify the form populates via on-device ML Kit, bounding boxes appear, and the receipt saves normally (and any late Cloud OCR response does not overwrite the form).</span></li>
           </ul>
           <div class="expected-box">
             <strong>Expected Result</strong>
             <ul>
-              <li>Scanning works smoothly on both iOS and Android using on-device ML Kit without calling the Cloud OCR function.</li>
+              <li>Tapping <strong>Process locally</strong> cancels waiting on Cloud OCR and completes extraction using on-device ML Kit (<code>preferLocal: true</code>) cleanly on both iOS and Android without duplicate drafts or UI glitches.</li>
             </ul>
           </div>
           <div class="notes-area"><textarea placeholder="Tester notes / observations for Test 3B..."></textarea></div>

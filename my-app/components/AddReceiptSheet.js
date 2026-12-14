@@ -37,6 +37,7 @@ export default function AddReceiptSheet({
   // Optional: short label used in the tooltip headline, e.g. "receipt" or "invoice"
   itemLabel = "receipt",
   vehicles: vehiclesProp,
+  replaceCurrent = false,
 }) {
   const { userProfile } = useData();
   const isVerifiedAccount = String(userProfile?.verificationStatus || "").toLowerCase() === "verified";
@@ -250,7 +251,10 @@ export default function AddReceiptSheet({
 
   const navigateToMileage = () => {
     onClose();
-    setTimeout(() => navigation.navigate("MileageRecord", {}), 220);
+    const go = replaceCurrent && typeof navigation.replace === "function"
+      ? () => navigation.replace("MileageRecord", {})
+      : () => navigation.navigate("MileageRecord", {});
+    setTimeout(go, 220);
   };
 
   const handleMileagePress = async () => {
@@ -517,7 +521,10 @@ export default function AddReceiptSheet({
         vehicle={null}
         onRecordMileage={() => {
           onClose();
-          setTimeout(() => navigation.navigate("MileageRecord", {}), 220);
+          const go = replaceCurrent && typeof navigation.replace === "function"
+            ? () => navigation.replace("MileageRecord", {})
+            : () => navigation.navigate("MileageRecord", {});
+          setTimeout(go, 220);
         }}
       />
     </>

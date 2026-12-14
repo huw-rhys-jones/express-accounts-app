@@ -2870,6 +2870,7 @@ const ReceiptAdd = ({ navigation, route }) => {
         navigation={navigation}
         targetScreen="Receipt"
         itemLabel="receipt"
+        replaceCurrent={true}
       />
     </SafeAreaView>
   );
