@@ -203,7 +203,7 @@ export default function IncomeScreen({ navigation }) {
     const idsToDelete = Array.from(selectedIds);
     Alert.alert(
       "Delete Income",
-      `Are you sure you want to delete ${idsToDelete.length} items?`,
+      `Are you sure you want to delete ${idsToDelete.length} ${idsToDelete.length === 1 ? "item" : "items"}?`,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -212,11 +212,13 @@ export default function IncomeScreen({ navigation }) {
           onPress: async () => {
             setDeletingBatch(true);
             try {
-              const batch = writeBatch(db);
-              idsToDelete.forEach((id) => {
-                batch.delete(doc(db, "income", id));
-              });
-              await batch.commit();
+              for (let i = 0; i < idsToDelete.length; i += 450) {
+                const batch = writeBatch(db);
+                idsToDelete.slice(i, i + 450).forEach((id) => {
+                  batch.delete(doc(db, "income", id));
+                });
+                await batch.commit();
+              }
               triggerHaptic("success").catch(() => {});
               clearSelectionMode();
             } finally {
@@ -264,6 +266,22 @@ export default function IncomeScreen({ navigation }) {
     });
     return data;
   }, [filteredIncome, sortDir, sortKey]);
+
+  const allSelected = useMemo(
+    () =>
+      sortedIncome.length > 0 &&
+      sortedIncome.every((item) => selectedIds.has(item.id)),
+    [selectedIds, sortedIncome],
+  );
+
+  const toggleSelectAll = useCallback(() => {
+    if (sortedIncome.length === 0) return;
+    if (allSelected) {
+      setSelectedIds(new Set());
+      return;
+    }
+    setSelectedIds(new Set(sortedIncome.map((item) => item.id)));
+  }, [allSelected, sortedIncome]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -358,19 +376,41 @@ export default function IncomeScreen({ navigation }) {
       <View style={[styles.topBar, { paddingTop: 5 }]}>
         {isSelectionMode ? (
           <>
-            <TouchableOpacity style={styles.topBarButton} onPress={clearSelectionMode}>
-              <Text style={styles.topBarButtonText}>✕</Text>
-            </TouchableOpacity>
+            <View style={styles.selectionBarLeft}>
+              <TouchableOpacity style={styles.topBarButton} onPress={clearSelectionMode}>
+                <Text style={styles.topBarButtonText}>✕</Text>
+              </TouchableOpacity>
 
-            <Text style={styles.topBarTitle}>{selectedIds.size} selected</Text>
+              <Text style={styles.topBarTitle} numberOfLines={1}>
+                {selectedIds.size} selected
+              </Text>
+            </View>
 
-            <TouchableOpacity
-              style={[styles.topBarButton, selectedIds.size === 0 && { opacity: 0.4 }]}
-              disabled={selectedIds.size === 0}
-              onPress={handleBatchDeleteIncome}
-            >
-              <Text style={styles.topBarButtonText}>🗑</Text>
-            </TouchableOpacity>
+            <View style={styles.selectionBarRight}>
+              <TouchableOpacity
+                style={[
+                  styles.selectAllButton,
+                  allSelected && styles.selectAllButtonActive,
+                  sortedIncome.length === 0 && { opacity: 0.4 },
+                ]}
+                disabled={sortedIncome.length === 0}
+                onPress={toggleSelectAll}
+                accessibilityRole="button"
+                accessibilityLabel={allSelected ? "Deselect all income items" : "Select all income items"}
+              >
+                <Text style={styles.selectAllButtonText}>
+                  {allSelected ? "Deselect All" : "Select All"}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.topBarButton, selectedIds.size === 0 && { opacity: 0.4 }]}
+                disabled={selectedIds.size === 0}
+                onPress={handleBatchDeleteIncome}
+              >
+                <Text style={styles.topBarButtonText}>🗑</Text>
+              </TouchableOpacity>
+            </View>
           </>
         ) : (
           <>
@@ -538,6 +578,36 @@ const styles = StyleSheet.create({
     color: "#fff",
   },
   topBarTitle: { fontSize: 18, fontWeight: "700", color: "#fff" },
+  selectionBarLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    flex: 1,
+    marginRight: 8,
+  },
+  selectionBarRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  selectAllButton: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.35)",
+    backgroundColor: "rgba(255, 255, 255, 0.14)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  selectAllButtonActive: {
+    backgroundColor: Colors.accent,
+    borderColor: Colors.accent,
+  },
+  selectAllButtonText: {
+    color: "#fff",
+    fontSize: 13,
+    fontWeight: "700",
+  },
   content: { flex: 1, alignItems: "center", paddingBottom: 20 },
   card: {
     backgroundColor: Colors.card,

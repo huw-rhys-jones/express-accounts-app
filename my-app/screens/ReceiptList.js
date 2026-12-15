@@ -403,6 +403,35 @@ const ExpensesScreen = ({ navigation, route }) => {
     return sortedReceipts;
   }, [collapseRecurringExpenses, hideRecurringExpenses, regularReceipts, sortedReceipts]);
 
+  const selectableReceipts = useMemo(
+    () => (hideRecurringExpenses ? regularReceipts : sortedReceipts),
+    [hideRecurringExpenses, regularReceipts, sortedReceipts],
+  );
+
+  const allSelected = useMemo(
+    () =>
+      selectableReceipts.length > 0 &&
+      selectableReceipts.every((item) => selectedIds.has(item.id)),
+    [selectableReceipts, selectedIds],
+  );
+
+  const toggleSelectAll = useCallback(() => {
+    if (selectableReceipts.length === 0) return;
+    if (allSelected) {
+      setSelectedIds(new Set());
+      return;
+    }
+    if (collapseRecurringExpenses && recurringReceipts.length > 0) {
+      setRecurringFolderExpanded(true);
+    }
+    setSelectedIds(new Set(selectableReceipts.map((item) => item.id)));
+  }, [
+    allSelected,
+    collapseRecurringExpenses,
+    recurringReceipts.length,
+    selectableReceipts,
+  ]);
+
   const clearSelectionMode = useCallback(() => {
     setIsSelectionMode(false);
     setSelectedIds(new Set());
@@ -436,7 +465,7 @@ const ExpensesScreen = ({ navigation, route }) => {
     const idsToDelete = Array.from(selectedIds);
     Alert.alert(
       "Delete Receipts",
-      `Are you sure you want to delete ${idsToDelete.length} items?`,
+      `Are you sure you want to delete ${idsToDelete.length} ${idsToDelete.length === 1 ? "item" : "items"}?`,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -444,11 +473,13 @@ const ExpensesScreen = ({ navigation, route }) => {
           style: "destructive",
           onPress: async () => {
             await runWithLoading("Deleting receipts…", async () => {
-              const batch = writeBatch(db);
-              idsToDelete.forEach((id) => {
-                batch.delete(doc(db, "receipts", id));
-              });
-              await batch.commit();
+              for (let i = 0; i < idsToDelete.length; i += 450) {
+                const batch = writeBatch(db);
+                idsToDelete.slice(i, i + 450).forEach((id) => {
+                  batch.delete(doc(db, "receipts", id));
+                });
+                await batch.commit();
+              }
             });
             triggerHaptic("success").catch(() => {});
             clearSelectionMode();
@@ -1005,19 +1036,41 @@ const ExpensesScreen = ({ navigation, route }) => {
       <View style={[styles.topBar, { paddingTop: 5 }]}>
         {isSelectionMode ? (
           <>
-            <TouchableOpacity style={styles.topBarButton} onPress={clearSelectionMode}>
-              <Text style={styles.topBarButtonText}>✕</Text>
-            </TouchableOpacity>
+            <View style={styles.selectionBarLeft}>
+              <TouchableOpacity style={styles.topBarButton} onPress={clearSelectionMode}>
+                <Text style={styles.topBarButtonText}>✕</Text>
+              </TouchableOpacity>
 
-            <Text style={styles.topBarTitle}>{selectedIds.size} selected</Text>
+              <Text style={styles.topBarTitle} numberOfLines={1}>
+                {selectedIds.size} selected
+              </Text>
+            </View>
 
-            <TouchableOpacity
-              style={[styles.topBarButton, selectedIds.size === 0 && { opacity: 0.4 }]}
-              disabled={selectedIds.size === 0}
-              onPress={handleBatchDeleteReceipts}
-            >
-              <Text style={styles.topBarButtonText}>🗑</Text>
-            </TouchableOpacity>
+            <View style={styles.selectionBarRight}>
+              <TouchableOpacity
+                style={[
+                  styles.selectAllButton,
+                  allSelected && styles.selectAllButtonActive,
+                  selectableReceipts.length === 0 && { opacity: 0.4 },
+                ]}
+                disabled={selectableReceipts.length === 0}
+                onPress={toggleSelectAll}
+                accessibilityRole="button"
+                accessibilityLabel={allSelected ? "Deselect all receipts" : "Select all receipts"}
+              >
+                <Text style={styles.selectAllButtonText}>
+                  {allSelected ? "Deselect All" : "Select All"}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.topBarButton, selectedIds.size === 0 && { opacity: 0.4 }]}
+                disabled={selectedIds.size === 0}
+                onPress={handleBatchDeleteReceipts}
+              >
+                <Text style={styles.topBarButtonText}>🗑</Text>
+              </TouchableOpacity>
+            </View>
           </>
         ) : (
           <>
@@ -1709,6 +1762,36 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: "700",
     color: "#fff",
+  },
+  selectionBarLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    flex: 1,
+    marginRight: 8,
+  },
+  selectionBarRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  selectAllButton: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.35)",
+    backgroundColor: "rgba(255, 255, 255, 0.14)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  selectAllButtonActive: {
+    backgroundColor: Colors.accent,
+    borderColor: Colors.accent,
+  },
+  selectAllButtonText: {
+    color: "#fff",
+    fontSize: 13,
+    fontWeight: "700",
   },
   menuTitle: {
     fontSize: 22,
